@@ -622,11 +622,11 @@ function handlePick(atom){
     picked=[];viewer.render();
   }
 }
-viewer.setClickable({},true,handlePick);
 fetch('https://files.rcsb.org/download/'+encodeURIComponent(data.pdb)+'.pdb')
 .then(r=>{if(!r.ok)throw Error('PDB coordinate download failed ('+r.status+')');return r.text();})
 .then(text=>{
   model=viewer.addModel(text,'pdb');
+  viewer.setClickable({},true,handlePick);
   styleModel();viewer.zoomTo({or:data.residues.map(sel)});drawBonds();
 }).catch(err=>status.textContent='Unable to load structure: '+err.message);
 ['hb','labels','bondColor'].forEach(id=>document.getElementById(id).addEventListener('change',drawBonds));
@@ -684,6 +684,37 @@ st.markdown(
     unsafe_allow_html=True
 )
 
+
+# Open a shared base-pair view without repeating the original search.
+shared_view = st.query_params.get("bp_view")
+if shared_view:
+    try:
+        shared = json.loads(shared_view)
+        if not isinstance(shared, dict) or not re.fullmatch(r"[A-Za-z0-9]{4}", str(shared.get("pdb", ""))):
+            raise ValueError("Invalid PDB identifier")
+        residues = shared.get("residues")
+        if not isinstance(residues, list) or len(residues) != 2:
+            raise ValueError("Invalid residue selection")
+        for residue_item in residues:
+            if not isinstance(residue_item, dict):
+                raise ValueError("Invalid residue data")
+            residue_item["resi"] = int(residue_item["resi"])
+            residue_item["chain"] = str(residue_item["chain"])[:12]
+            residue_item["icode"] = str(residue_item.get("icode", ""))[:4]
+            residue_item["base"] = str(residue_item.get("base", ""))[:4]
+        bonds = shared.get("bonds", [])
+        if not isinstance(bonds, list) or len(bonds) > 7:
+            raise ValueError("Invalid hydrogen-bond list")
+        for bond in bonds:
+            if not isinstance(bond, dict) or not isinstance(bond.get("atoms"), list) or len(bond["atoms"]) != 2:
+                raise ValueError("Invalid hydrogen-bond atom pair")
+            bond["atoms"] = [str(atom)[:8] for atom in bond["atoms"]]
+        shared["bonds"] = bonds
+        st.subheader("Shared RNA base-pair visualization")
+        st.components.v1.html(molecular_viewer_html(shared), height=690, scrolling=False)
+        st.stop()
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+        st.warning(f"Invalid shared visualization: {exc}")
 
 # ==================================================
 # Google Drive data loading
