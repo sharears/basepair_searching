@@ -314,6 +314,15 @@ def filtered_relation(bp, hbonds, active_filters=()):
         ) + ")")
         params.extend([v for _ in range(7) for v in (bond, reverse)])
     base_where = " AND ".join(terms)
+    bond_columns = []
+    for j, bond in enumerate(hbonds):
+        reverse = "-".join(bond.split("-")[::-1])
+        alternatives = ", ".join(
+            f"CASE WHEN atoms_ID_hbond_{i} IN ('{bond}', '{reverse}') "
+            f"THEN TRY_CAST(distance_hbond_{i} AS DOUBLE) END"
+            for i in range(1, 8)
+        )
+        bond_columns.append(f"COALESCE({alternatives}) AS bond_distance_{j + 1}")
     select_meta = """
         m1.organism AS organism_res1, m1.rna_identity AS rna_identity_res1,
         m1.rna_class AS rna_class_res1,
@@ -345,7 +354,7 @@ def filtered_relation(bp, hbonds, active_filters=()):
         WITH matched AS (
             SELECT * FROM read_parquet('{BP_FILE}') WHERE {base_where}
         ), enriched AS (
-            SELECT matched.*, {select_meta}
+            SELECT matched.*, {select_meta}, {", ".join(bond_columns)}
             FROM matched
             LEFT JOIN ({META_SQL}) m1
                 ON matched.PDB_ID=m1.resolved_pdb_id AND matched.chain_ID_res1=m1.chain_id
@@ -719,6 +728,7 @@ if st.button("Search"):
     st.session_state.search_bp = bp
     st.session_state.filter_rows = []
     st.session_state.filter_serial += 1
+    st.session_state.last_filter_signature = ()
     st.session_state.parsed_hbonds = []
     st.session_state.results = None
     st.session_state.result_count = 0
@@ -775,6 +785,9 @@ if st.session_state.parsed_hbonds:
 # Optional, cumulative filters (applied to the complete DuckDB result set)
 # ==================================================
 if st.session_state.results is not None and st.session_state.parsed_hbonds:
+    available_filter_columns = dict(FILTER_COLUMNS)
+    for j, bond in enumerate(st.session_state.parsed_hbonds):
+        available_filter_columns[f"Distance: {bond} (Å)"] = (f"bond_distance_{j + 1}", "number")
     with st.expander("Filter results", expanded=bool(st.session_state.filter_rows)):
         st.caption("Add filters to narrow all matching observations. "
                    "Categorical options are searchable; type to find values beyond the first 100.")
@@ -784,8 +797,8 @@ if st.session_state.results is not None and st.session_state.parsed_hbonds:
             with left:
                 label = st.selectbox(
                     f"Filter {idx + 1} — column",
-                    list(FILTER_COLUMNS),
-                    index=list(FILTER_COLUMNS).index(item["label"]),
+                    list(available_filter_columns),
+                    index=list(available_filter_columns).index(item["label"]) if item["label"] in available_filter_columns else 0,
                     key=f"filter_col_{fid}",
                 )
             with right:
@@ -794,7 +807,7 @@ if st.session_state.results is not None and st.session_state.parsed_hbonds:
                 st.session_state.filter_rows.pop(idx)
                 st.rerun()
             item["label"] = label
-            column, kind = FILTER_COLUMNS[label]
+            column, kind = available_filter_columns[label]
             item["column"], item["kind"] = column, kind
             if kind == "category":
                 mode = st.radio("Keep or remove matching values",
