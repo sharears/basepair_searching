@@ -15,7 +15,7 @@ from groq import Groq
 # ==================================================
 # LLM CONFIG
 # ==================================================
-MODEL_NAME = "llama-3.3-70b-versatile"
+MODEL_NAME = "openai/gpt-oss-20b"
 
 
 def get_groq_client():
@@ -202,8 +202,11 @@ USER REQUEST:
         return [str(x).strip() for x in hbonds if str(x).strip()]
 
     except Exception as e:
-        st.error(f"LLM parsing error: {e}")
-        return []
+        # Keep service failures distinct from an uninterpretable description.
+        st.session_state.search_error = (
+            f"LLM service error: {e}. Please try again or use manual mode."
+        )
+        return None
 
 
 def validate_hbonds(hbonds, bp):
@@ -614,10 +617,14 @@ if st.button("Search"):
             with st.spinner("Interpreting hydrogen-bond description..."):
                 parsed_hbonds = parse_hbond_description_with_llm(bp, hbond_description)
                 #st.write("LLM raw output:", parsed_hbonds)  # Debugging line to show raw LLM output
-                parsed_hbonds = validate_hbonds(parsed_hbonds, bp)
+                if parsed_hbonds is not None:
+                    parsed_hbonds = validate_hbonds(parsed_hbonds, bp)
                 #st.write("LLM raw output:", parsed_hbonds)  # Debugging line to show cleaned LLM output
 
-            if not parsed_hbonds:
+            if parsed_hbonds is None:
+                # The API failure message was already recorded.
+                pass
+            elif not parsed_hbonds:
                 st.session_state.search_error = (
                     "Could not interpret a valid hydrogen-bond pattern from your description."
                 )
