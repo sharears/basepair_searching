@@ -541,7 +541,7 @@ label{display:inline-flex;gap:4px;align-items:center}
 <label>Style <select id="style"><option value="stick">Sticks</option>
 <option value="ball">Ball and stick</option><option value="sphere">Spheres</option></select></label>
 <label>Residue color <input type="color" id="color" value="#21a36c"></label>
-<label>Bond color <input type="color" id="bondColor" value="#e0a01b"></label>
+<label>Bond color <input type="color" id="bondColor" value="#ff2020"></label>
 <button id="reset">Reset picks</button><button id="png">Save PNG</button>
 <button id="share">Copy share link</button>
 </div>
@@ -555,7 +555,7 @@ let model, picked=[], annotations=[], bondAnnotations=[];
 const initialColors = ['#21a36c','#c87927'];
 if(data.settings){
   document.getElementById('color').value=data.settings.color||initialColors[0];
-  document.getElementById('bondColor').value=data.settings.bondColor||'#e0a01b';
+  document.getElementById('bondColor').value=data.settings.bondColor||'#ff2020';
   document.getElementById('style').value=data.settings.style||'stick';
   document.getElementById('hb').checked=data.settings.hb!==false;
   document.getElementById('labels').checked=!!data.settings.labels;
@@ -577,8 +577,18 @@ function drawBonds(){
     const a=atomFor(data.residues[0],bond.atoms[0]);
     const b=atomFor(data.residues[1],bond.atoms[1]);
     if(!a||!b)continue;
-    bondAnnotations.push(viewer.addLine({start:xyz(a),end:xyz(b),dashed:true,
-      dashLength:0.13,gapLength:0.10,color:document.getElementById('bondColor').value}));
+    // 0.12 Å radius = 40% of the highlighted residue stick radius (0.30 Å).
+    // Dashed cylinders are thicker and more visible than WebGL lines.
+    const length=dist(a,b), dash=0.20, gap=0.13;
+    const direction={x:(b.x-a.x)/length,y:(b.y-a.y)/length,z:(b.z-a.z)/length};
+    for(let t=0;t<length;t+=dash+gap){
+      const end=Math.min(t+dash,length);
+      const startPoint={x:a.x+direction.x*t,y:a.y+direction.y*t,z:a.z+direction.z*t};
+      const endPoint={x:a.x+direction.x*end,y:a.y+direction.y*end,z:a.z+direction.z*end};
+      bondAnnotations.push(viewer.addCylinder({start:startPoint,end:endPoint,
+        radius:0.12,color:document.getElementById('bondColor').value,
+        opacity:0.65,fromCap:1,toCap:1}));
+    }
     if(document.getElementById('labels').checked){
       const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2};
       viewer.addLabel(dist(a,b).toFixed(2)+' Å',{position:mid,fontSize:11,
