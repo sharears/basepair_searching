@@ -554,22 +554,32 @@ def molecular_viewer_html(payload):
 <!doctype html><html><head><meta charset="utf-8">
 <script src="https://3Dmol.org/build/3Dmol-min.js"></script>
 <style>
-body{font:13px system-ui,Arial;margin:0;color:#253040}
-.toolbar{display:flex;flex-wrap:wrap;gap:7px;align-items:center;padding:7px 2px}
-button,select,input{font:inherit;border:1px solid #c8d0da;border-radius:5px;padding:5px;background:white}
+body{font:15px system-ui,Arial;margin:0;color:#f8fafc;background:#171717}
+.toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 5px;color:#fff;font-size:15px}
+button,select,input{font:inherit;color:#182230;border:1px solid #c8d0da;border-radius:5px;padding:7px;background:white}
 button{cursor:pointer}button.active{background:#e4efff;border-color:#4383ce}
 #viewer{height:510px;position:relative;border:1px solid #d8dce2;border-radius:8px}
-#status{padding:7px 3px;min-height:18px;color:#475569}
-label{display:inline-flex;gap:4px;align-items:center}
+#status{padding:7px 3px;min-height:18px;color:#e2e8f0}
+label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
+#labelMenu{position:relative;display:inline-block}
+#labelMenu summary{cursor:pointer;background:#fff;color:#182230;border-radius:5px;padding:8px;list-style:none}
+#labelMenu summary::-webkit-details-marker{display:none}
+#labelChoices{position:absolute;z-index:30;top:100%;left:0;min-width:175px;padding:10px;background:#282828;border:1px solid #667085;border-radius:7px;box-shadow:0 8px 20px #0007}
+#labelChoices label{display:flex;white-space:nowrap;margin:7px 0;font-size:14px}
+#labelChoices input{accent-color:#4e9fff}
 </style></head><body>
 <div class="toolbar">
 <label>Show <select id="context"><option value="pair">Base pair only</option>
 <option value="atoms">Nearby atoms</option><option value="residues">Nearby residues</option></select></label>
 <label id="radiusLabel" style="display:none">Within <input type="number" id="radius" min="0.5" max="50" step="0.5" value="5" style="width:65px"> Å</label>
-<label>Residue labels <select id="resLabels" multiple size="3" title="Cmd/Ctrl-click to select fields">
-<option value="chain">Chain ID</option><option value="base">Residue ID</option>
-<option value="resi">Residue index</option><option value="rna_type">RNA type</option>
-<option value="molecule">Molecule</option></select></label>
+<label>Residue labels</label><details id="labelMenu"><summary>Choose fields ▾</summary>
+<div id="labelChoices">
+<label><input type="checkbox" value="chain"> Chain ID</label>
+<label><input type="checkbox" value="base"> Residue ID</label>
+<label><input type="checkbox" value="resi"> Residue index</label>
+<label><input type="checkbox" value="rna_type"> RNA type</label>
+<label><input type="checkbox" value="molecule"> Molecule</label>
+</div></details>
 <label>Export <select id="exportFormat"><option value="pdb">PDB (.pdb)</option>
 <option value="cif">mmCIF (.cif)</option></select></label>
 <button id="export">Download structure</button>
@@ -592,6 +602,7 @@ const status = document.getElementById('status');
 const viewer = $3Dmol.createViewer(document.getElementById('viewer'), {backgroundColor:'white'});
 const mode = document.getElementById('mode');
 let model, picked=[], annotations=[], bondAnnotations=[], residueAnnotations=[], visibleAtoms=[];
+const chainMetadata=new Map();
 const initialColors = ['#21a36c','#c87927'];
 if(data.settings){
   document.getElementById('color').value=data.settings.color||initialColors[0];
@@ -600,7 +611,7 @@ if(data.settings){
   document.getElementById('hb').checked=data.settings.hb!==false;
   document.getElementById('labels').checked=!!data.settings.labels;
   if(Array.isArray(data.settings.resLabels))
-    [...document.getElementById('resLabels').options].forEach(o=>o.selected=data.settings.resLabels.includes(o.value));
+    [...document.querySelectorAll('#labelChoices input')].forEach(o=>o.checked=data.settings.resLabels.includes(o.value));
   if(['pair','atoms','residues'].includes(data.settings.context))
     document.getElementById('context').value=data.settings.context;
   if(Number.isFinite(Number(data.settings.radius)))
@@ -645,7 +656,7 @@ function drawBonds(){
   status.textContent=drawn+' recorded hydrogen bond(s) drawn. Click atoms to inspect or measure.';
   viewer.render();
 }
-function labelFields(){return [...document.getElementById('resLabels').selectedOptions].map(o=>o.value);}
+function labelFields(){return [...document.querySelectorAll('#labelChoices input:checked')].map(o=>o.value);}
 function drawResidueLabels(){
   residueAnnotations.forEach(x=>viewer.removeLabel(x));residueAnnotations=[];
   const fields=labelFields();
@@ -659,7 +670,9 @@ function drawResidueLabels(){
   for(const group of groups.values()){
     const a=group[0];
     const info=data.residues.find(r=>r.chain===a.chain&&r.resi===a.resi&&(r.icode||'')===(a.icode||''))||{};
-    const values={chain:a.chain,base:info.base||a.resn,resi:a.resi,rna_type:info.rna_type||'',molecule:info.molecule||''};
+    const metadata=chainMetadata.get(a.chain)||{};
+    const values={chain:a.chain,base:info.base||a.resn,resi:a.resi,
+      rna_type:info.rna_type||metadata.rna_type||'',molecule:info.molecule||metadata.molecule||''};
     const label=fields.map(f=>values[f]).filter(v=>v!==undefined&&v!==null&&String(v).trim()).join(' | ');
     if(!label)continue;
     const center={x:group.reduce((n,b)=>n+b.x,0)/group.length,
@@ -787,6 +800,32 @@ function handlePick(atom){
     picked=[];viewer.render();
   }
 }
+async function loadChainMetadata(){
+  // RCSB polymer-entity metadata supplies molecule identity for surrounding chains.
+  // Search-row metadata remains authoritative for the two selected residues.
+  try{
+    const base='https://data.rcsb.org/rest/v1/core/';
+    const response=await fetch(base+'entry/'+encodeURIComponent(data.pdb));
+    if(!response.ok)return;
+    const entry=await response.json();
+    const ids=entry.rcsb_entry_container_identifiers?.polymer_entity_ids||[];
+    const entities=await Promise.all(ids.map(async id=>{
+      try{
+        const response=await fetch(base+'polymer_entity/'+encodeURIComponent(data.pdb)+'/'+encodeURIComponent(id));
+        return response.ok?await response.json():null;
+      }catch(e){return null;}
+    }));
+    for(const entity of entities){
+      if(!entity)continue;
+      const polymer=entity.entity_poly||{};
+      const chains=String(polymer.pdbx_strand_id||'').split(',').map(c=>c.trim()).filter(Boolean);
+      const type=polymer.rcsb_entity_polymer_type||polymer.type||'';
+      const molecule=entity.rcsb_polymer_entity?.pdbx_description||'';
+      for(const chain of chains)chainMetadata.set(chain,{rna_type:type,molecule});
+    }
+    drawResidueLabels();viewer.render();
+  }catch(e){/* Metadata may be unavailable for older entries. */}
+}
 async function loadCoordinates(){
   // Large RNA structures (especially ribosomes) often have no legacy .pdb file.
   // RCSB mmCIF is the primary archive format and supports these structures.
@@ -803,6 +842,7 @@ async function loadCoordinates(){
         throw Error(format.toUpperCase()+' contained no readable atoms');
       }
       model=candidate;
+      loadChainMetadata();
       viewer.setClickable({},true,handlePick);
       styleModel();
       const selected=data.residues.map(r=>atoms(r).length);
@@ -824,7 +864,7 @@ loadCoordinates();
 ['hb','labels','bondColor'].forEach(id=>document.getElementById(id).addEventListener('change',drawBonds));
 ['style','color','context'].forEach(id=>document.getElementById(id).addEventListener('change',styleModel));
 document.getElementById('radius').addEventListener('change',styleModel);
-document.getElementById('resLabels').addEventListener('change',()=>{drawResidueLabels();viewer.render();});
+document.querySelectorAll('#labelChoices input').forEach(el=>el.addEventListener('change',()=>{drawResidueLabels();viewer.render();}));
 document.getElementById('reset').onclick=()=>{for(const x of annotations)viewer.removeShape(x);
   annotations=[];picked=[];status.textContent='Selections reset.';viewer.render();};
 document.getElementById('export').onclick=()=>{
