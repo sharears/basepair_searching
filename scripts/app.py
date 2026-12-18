@@ -92,125 +92,94 @@ def normalize_base_pair(bp):
 
 
 def parse_hbond_description_with_llm(bp, user_text):
-    """
-    Convert user natural-language description into strict hydrogen-bond list.
-    Returns a list like:
-    ["G.O6-C.N4", "G.N1-C.N3", "G.N2-C.O2"]
-    """
-    client = Groq(api_key=st.secrets.get("GROQ_API_KEY"))
+    """Parse hydrogen bonds and supported biological/structural constraints."""
+    client = get_groq_client()
     if client is None:
-        return []
-
-    bp = normalize_base_pair(bp)
-
-    prompt = f"""
-You are an expert assistant for RNA base-pair hydrogen bond search.
-
-Your task is to convert a user's natural-language description of hydrogen bonds
-into a strict JSON object for database searching.
-
-SELECTED BASE PAIR:
-{bp}
-
-ALLOWED RESIDUES:
-Only use the two residues present in this selected base pair: {bp}
-
-ALLOWED ATOMS:
-A: {ALLOWED_ATOMS["A"]}
-G: {ALLOWED_ATOMS["G"]}
-C: {ALLOWED_ATOMS["C"]}
-U: {ALLOWED_ATOMS["U"]}
-
-OUTPUT FORMAT:
-Return ONLY a valid JSON object in exactly this format:
-{{
-  "hbonds": ["G.O6-C.N4", "G.N1-C.N3", "G.N2-C.O2"]
-}}
-
-STRICT RULES:
-1. Output JSON only
-2. Do not write markdown
-3. Do not explain anything
-4. Do not include comments
-5. Each hydrogen bond must use this exact format:
-   Residue.Atom-Residue.Atom
-6. Keep the residue letters explicitly included
-7. Use only residues from the selected base pair: {bp}
-8. Use only atoms from the allowed atom lists
-9. If the user describes standard Watson-Crick GC pairing, return:
-   {{"hbonds": ["G.O6-C.N4", "G.N1-C.N3", "G.N2-C.O2"]}}
-10. If the user describes standard Watson-Crick AU pairing, return:
-   {{"hbonds": ["A.N1-U.N3", "A.N6-U.O4"]}}
-11. If the request is ambiguous, unclear, or impossible, return:
-   {{"hbonds": []}}
-
-EXAMPLES:
-
-Example 1
-Selected base pair: G-C
-User: standard Watson-Crick GC hydrogen bonds
-Output:
-{{"hbonds": ["G.O6-C.N4", "G.N1-C.N3", "G.N2-C.O2"]}}
-
-Example 2
-Selected base pair: G-C
-User: guanine O6 to cytosine N4, guanine N1 to cytosine N3, and guanine N2 to cytosine O2
-Output:
-{{"hbonds": ["G.O6-C.N4", "G.N1-C.N3", "G.N2-C.O2"]}}
-
-Example 3
-Selected base pair: A-U
-User: Watson-Crick AU pair
-Output:
-{{"hbonds": ["A.N1-U.N3", "A.N6-U.O4"]}}
-
-Example 4
-Selected base pair: G-U
-User: guanine O6 with uridine N3
-Output:
-{{"hbonds": ["G.O6-U.N3"]}}
-
-USER REQUEST:
-\"\"\"{user_text}\"\"\"
-"""
-
+        st.session_state.search_error = "Groq API key unavailable."
+        return None
+    prompt = f"""Translate the RNA base-pair search into JSON only.
+Selected base pair: {bp}. Allowed atoms: {ALLOWED_ATOMS}.
+Return an object with keys:
+hbonds (list of atom pairs such as G.O6-U.N3),
+chain_relation (null/same/different),
+rna_type (null/string), rna_scope (either/both),
+organism (null/string), organism_scope (either/both),
+experimental_method (null/string), exclude_method (null/string),
+resolution_min (null/number), resolution_max (null/number),
+residue1_index (null/integer), residue2_index (null/integer),
+unsupported (list of constraints you cannot express).
+Use null for unspecified fields; do not invent constraints.
+For standard Watson-Crick G-C: G.O6-C.N4, G.N1-C.N3, G.N2-C.O2.
+For standard Watson-Crick A-U: A.N1-U.N3, A.N6-U.O4.
+At least one RNA chain means either, both means both.
+Never silently omit unsupported user conditions.
+Request: {user_text}"""
     try:
         response = client.chat.completions.create(
-            model=MODEL_NAME,
-            temperature=0,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are a precise RNA hydrogen-bond parser. "
-                        "You must return only valid JSON. "
-                        "Never include explanation, markdown, or extra text."
-                        )
-                },
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ]
-        )
-
-        content = response.choices[0].message.content.strip()
-        #st.write("Raw model text:", content)  # Debugging line to show raw LLM output
-        parsed = json.loads(content)
-        hbonds = parsed.get("hbonds", [])
-
-        #st.write("Parsed JSON hbonds:", hbonds)  # Debugging line to show parsed hbonds list
-        if not isinstance(hbonds, list):
-            return []
-
-        return [str(x).strip() for x in hbonds if str(x).strip()]
-
-    except Exception as e:
-        # Keep service failures distinct from an uninterpretable description.
-        st.session_state.search_error = (
-            f"LLM service error: {e}. Please try again or use manual mode."
-        )
+            model=MODEL_NAME, temperature=0,
+            messages=[{"role": "system", "content": "Return only valid JSON."},
+                      {"role": "user", "content": prompt}])
+        raw = response.choices[0].message.content.strip()
+        raw = re.sub(r"^\x60{3}(?:json)?\\s*|\\s*\x60{3}$", "", raw).strip()
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("Expected JSON object")
+        return parsed
+    except Exception as exc:
+        st.session_state.search_error = f"LLM interpretation failed: {exc}"
         return None
+
+
+def validate_search(parsed, bp):
+    allowed = {"hbonds", "chain_relation", "rna_type", "rna_scope",
+               "organism", "organism_scope", "experimental_method",
+               "exclude_method", "resolution_min", "resolution_max",
+               "residue1_index", "residue2_index", "unsupported"}
+    if set(parsed) - allowed:
+        raise ValueError("The interpretation contains unknown conditions.")
+    if parsed.get("unsupported"):
+        raise ValueError("Unsupported conditions: " + ", ".join(map(str, parsed["unsupported"])))
+    raw = parsed.get("hbonds")
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("Please specify a recognizable hydrogen-bond pattern.")
+    bonds = validate_hbonds(raw, bp)
+    if len(bonds) != len(raw):
+        raise ValueError("An interpreted hydrogen bond is invalid.")
+    criteria = {k: parsed.get(k) for k in allowed - {"hbonds", "unsupported"}}
+    if criteria["chain_relation"] not in (None, "same", "different"):
+        raise ValueError("Invalid chain relationship.")
+    for name in ("rna_scope", "organism_scope"):
+        if criteria[name] not in (None, "either", "both"):
+            raise ValueError(f"Invalid {name}.")
+    for name in ("resolution_min", "resolution_max"):
+        v = criteria[name]
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))
+                              or not np.isfinite(v) or v <= 0):
+            raise ValueError(f"Invalid {name}.")
+    lo, hi = criteria["resolution_min"], criteria["resolution_max"]
+    if lo is not None and hi is not None and lo > hi:
+        raise ValueError("Minimum resolution exceeds maximum.")
+    for name in ("residue1_index", "residue2_index"):
+        v = criteria[name]
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+            raise ValueError(f"Invalid {name}.")
+    if "NMR" in str(criteria["experimental_method"] or "").upper() and (lo is not None or hi is not None):
+        raise ValueError("NMR structures cannot use this resolution cutoff.")
+    return bonds, criteria
+
+
+def search_summary(bp, bonds, criteria):
+    parts = [f"Base pair: {bp}", "Hydrogen bonds: " + ", ".join(bonds)]
+    if criteria.get("chain_relation"):
+        parts.append("Chains: " + criteria["chain_relation"])
+    for field, label in (("rna_type", "RNA"), ("organism", "Organism"),
+                         ("experimental_method", "Method"), ("exclude_method", "Exclude method")):
+        if criteria.get(field):
+            parts.append(f"{label}: {criteria[field]}")
+    for field in ("resolution_min", "resolution_max", "residue1_index", "residue2_index"):
+        if criteria.get(field) is not None:
+            parts.append(f"{field}: {criteria[field]}")
+    return " | ".join(parts)
 
 
 def validate_hbonds(hbonds, bp):
@@ -350,6 +319,39 @@ def filtered_relation(bp, hbonds, active_filters=()):
             if filt.get("max") is not None:
                 clauses.append(f"{numeric} <= ?")
                 params.append(float(filt["max"]))
+    criteria = st.session_state.get("query_criteria") or {}
+    if criteria.get("chain_relation"):
+        op = "<>" if criteria["chain_relation"] == "different" else "="
+        clauses.append(f"chain_ID_res1 {op} chain_ID_res2")
+    for i in (1, 2):
+        v = criteria.get(f"residue{i}_index")
+        if v is not None:
+            clauses.append(f"TRY_CAST(res_index_res{i} AS INTEGER) = ?")
+            params.append(v)
+    for field, cols in (("rna_type", ("rna_identity_res1", "rna_identity_res2")),
+                        ("organism", ("organism_res1", "organism_res2"))):
+        v = criteria.get(field)
+        if v:
+            scope = criteria.get("rna_scope" if field == "rna_type" else "organism_scope")
+            joiner = " AND " if scope == "both" else " OR "
+            if field == "rna_type":
+                exprs = [f"(COALESCE({col}, '') ILIKE ? OR COALESCE(rna_class_res{i}, '') ILIKE ?)"
+                         for i, col in enumerate(cols, 1)]
+                params.extend([f"%{v}%"] * 4)
+            else:
+                exprs = [f"COALESCE({col}, '') ILIKE ?" for col in cols]
+                params.extend([f"%{v}%"] * 2)
+            clauses.append("(" + joiner.join(exprs) + ")")
+    if criteria.get("experimental_method"):
+        clauses.append("COALESCE(experimental_method, '') ILIKE ?")
+        params.append(f"%{criteria['experimental_method']}%")
+    if criteria.get("exclude_method"):
+        clauses.append("COALESCE(experimental_method, '') NOT ILIKE ?")
+        params.append(f"%{criteria['exclude_method']}%")
+    for field, op in (("resolution_min", ">="), ("resolution_max", "<=")):
+        if criteria.get(field) is not None:
+            clauses.append(f"resolution {op} ?")
+            params.append(criteria[field])
     sql = f"""
         WITH matched AS (
             SELECT * FROM read_parquet('{BP_FILE}') WHERE {base_where}
@@ -580,6 +582,10 @@ if "result_count" not in st.session_state:
     st.session_state.result_count = 0
 if "parsed_hbonds" not in st.session_state:
     st.session_state.parsed_hbonds = []
+if "query_criteria" not in st.session_state:
+    st.session_state.query_criteria = {}
+if "search_summary" not in st.session_state:
+    st.session_state.search_summary = ""
 if "search_bp" not in st.session_state:
     st.session_state.search_bp = None
 if "filter_rows" not in st.session_state:
@@ -702,7 +708,7 @@ with col2:
 
     if input_mode == "Natural language":
         hbond_description = st.text_area(
-            "Describe the hydrogen bonds you want",
+            "Describe hydrogen bonds and optional biological/structural conditions",
             placeholder=(
                 "Example: standard Watson–Crick G-C hydrogen bonds, "
                 "with G.O6 to C.N4, G.N1 to C.N3, and G.N2 to C.O2"
@@ -726,6 +732,8 @@ with col2:
 if st.button("Search"):
     st.session_state.search_error = None
     st.session_state.search_bp = bp
+    st.session_state.query_criteria = {}
+    st.session_state.search_summary = ""
     st.session_state.filter_rows = []
     st.session_state.filter_serial += 1
     st.session_state.last_filter_signature = ()
@@ -737,24 +745,18 @@ if st.button("Search"):
         if not hbond_description.strip():
             st.session_state.search_error = "Please describe at least one hydrogen bond."
         else:
-            with st.spinner("Interpreting hydrogen-bond description..."):
-                parsed_hbonds = parse_hbond_description_with_llm(bp, hbond_description)
-                #st.write("LLM raw output:", parsed_hbonds)  # Debugging line to show raw LLM output
-                if parsed_hbonds is not None:
-                    parsed_hbonds = validate_hbonds(parsed_hbonds, bp)
-                #st.write("LLM raw output:", parsed_hbonds)  # Debugging line to show cleaned LLM output
-
-            if parsed_hbonds is None:
-                # The API failure message was already recorded.
-                pass
-            elif not parsed_hbonds:
-                st.session_state.search_error = (
-                    "Could not interpret a valid hydrogen-bond pattern from your description."
-                )
-            else:
-                st.session_state.parsed_hbonds = parsed_hbonds
-                with st.spinner("Searching base-pair database..."):
-                    st.session_state.results, st.session_state.result_count = search_pairs(bp, parsed_hbonds)
+            with st.spinner("Interpreting search conditions..."):
+                parsed = parse_hbond_description_with_llm(bp, hbond_description)
+            if parsed is not None:
+                try:
+                    parsed_hbonds, criteria = validate_search(parsed, bp)
+                    st.session_state.parsed_hbonds = parsed_hbonds
+                    st.session_state.query_criteria = criteria
+                    st.session_state.search_summary = search_summary(bp, parsed_hbonds, criteria)
+                    with st.spinner("Searching complete database..."):
+                        st.session_state.results, st.session_state.result_count = search_pairs(bp, parsed_hbonds)
+                except Exception as exc:
+                    st.session_state.search_error = str(exc)
 
     else:
         parsed_hbonds = parse_manual_hbonds(bp, manual_hbonds_input)
@@ -765,6 +767,7 @@ if st.button("Search"):
             )
         else:
             st.session_state.parsed_hbonds = parsed_hbonds
+            st.session_state.search_summary = search_summary(bp, parsed_hbonds, {})
             with st.spinner("Searching base-pair database..."):
                 st.session_state.results, st.session_state.result_count = search_pairs(bp, parsed_hbonds)
 
@@ -774,6 +777,9 @@ if st.button("Search"):
 # ==================================================
 if st.session_state.search_error:
     st.warning(st.session_state.search_error)
+
+if st.session_state.search_summary:
+    st.markdown("**Interpreted search:** " + st.session_state.search_summary)
 
 if st.session_state.parsed_hbonds:
     st.markdown(
