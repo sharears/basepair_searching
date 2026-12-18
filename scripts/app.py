@@ -645,6 +645,69 @@ function drawBonds(){
   status.textContent=drawn+' recorded hydrogen bond(s) drawn. Click atoms to inspect or measure.';
   viewer.render();
 }
+function labelFields(){return [...document.getElementById('resLabels').selectedOptions].map(o=>o.value);}
+function drawResidueLabels(){
+  residueAnnotations.forEach(x=>viewer.removeLabel(x));residueAnnotations=[];
+  const fields=labelFields();
+  if(!fields.length)return;
+  const groups=new Map();
+  for(const a of visibleAtoms){
+    const key=JSON.stringify([a.chain,a.resi,a.icode||'']);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(a);
+  }
+  for(const group of groups.values()){
+    const a=group[0];
+    const info=data.residues.find(r=>r.chain===a.chain&&r.resi===a.resi&&(r.icode||'')===(a.icode||''))||{};
+    const values={chain:a.chain,base:info.base||a.resn,resi:a.resi,rna_type:info.rna_type||'',molecule:info.molecule||''};
+    const label=fields.map(f=>values[f]).filter(v=>v!==undefined&&v!==null&&String(v).trim()).join(' | ');
+    if(!label)continue;
+    const center={x:group.reduce((n,b)=>n+b.x,0)/group.length,
+      y:group.reduce((n,b)=>n+b.y,0)/group.length,
+      z:group.reduce((n,b)=>n+b.z,0)/group.length};
+    residueAnnotations.push(viewer.addLabel(label,{position:center,fontSize:11,
+      fontColor:'#16213a',backgroundColor:'white',backgroundOpacity:0.8}));
+  }
+}
+function saveText(text,extension){
+  const url=URL.createObjectURL(new Blob([text],{type:'text/plain'}));
+  const link=document.createElement('a');
+  link.href=url;link.download=data.pdb+'_visible_basepair.'+extension;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function pdbExport(atoms){
+  const chains=new Map(),alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const lines=['REMARK 999 VISIBLE ATOMS EXPORTED FROM RNA BASE PAIR EXPLORER'];
+  atoms.forEach((a,i)=>{
+    if(!chains.has(a.chain)){
+      if(chains.size>=alphabet.length)throw Error('Too many chains for PDB; use mmCIF.');
+      chains.set(a.chain,alphabet[chains.size]);
+    }
+    if(i>=99999||a.resi>9999||a.resi< -999)throw Error('PDB numbering limit exceeded; use mmCIF.');
+    const element=String(a.elem||a.element||'').slice(0,2).toUpperCase().padStart(2);
+    lines.push('ATOM  '+String(i+1).padStart(5)+' '+String(a.atom||'').slice(0,4).padStart(4)+
+      ' '+String(a.resn||'UNK').slice(0,3).padStart(3)+' '+chains.get(a.chain)+
+      String(a.resi).padStart(4)+(a.icode||' ').slice(0,1)+'   '+
+      Number(a.x).toFixed(3).padStart(8)+Number(a.y).toFixed(3).padStart(8)+
+      Number(a.z).toFixed(3).padStart(8)+'  1.00  0.00          '+element);
+  });
+  for(const [original,mapped] of chains)lines.splice(1,0,'REMARK 999 CHAIN '+mapped+' = '+original);
+  return lines.join('\\n')+'\\nEND\\n';
+}
+function cifExport(atoms){
+  const headers=['group_PDB','id','type_symbol','label_atom_id','label_comp_id',
+    'label_asym_id','label_seq_id','pdbx_PDB_ins_code','Cartn_x','Cartn_y','Cartn_z',
+    'occupancy','B_iso_or_equiv','auth_asym_id','auth_seq_id','auth_comp_id','auth_atom_id','pdbx_PDB_model_num'];
+  const lines=['data_visible_base_pair','#','loop_',...headers.map(h=>'_atom_site.'+h)];
+  const quote=v=>{const t=String(v===undefined||v===null?'?':v);return /^[A-Za-z0-9_.+-]+$/.test(t)?t:JSON.stringify(t);};
+  atoms.forEach((a,i)=>{
+    const v=['ATOM',i+1,a.elem||a.element||'?',a.atom||'?',a.resn||'UNK',a.chain||'?',
+      a.resi,a.icode||'?',Number(a.x).toFixed(3),Number(a.y).toFixed(3),
+      Number(a.z).toFixed(3),1,0,a.chain||'?',a.resi,a.resn||'UNK',a.atom||'?',1];
+    lines.push(v.map(quote).join(' '));
+  });
+  return lines.join('\\n')+'\\n#\\n';
+}
 function styleModel(){
   if(!model)return;
   const type=document.getElementById('style').value;
@@ -684,12 +747,16 @@ function styleModel(){
     }
     status.textContent=surrounding.length+' nearby atoms displayed within '+radius+' Å.';
   }
+  visibleAtoms=[...new Map(centers.map(a=>[a.index,a])).values()];
+  if(context!=='pair'&&typeof surrounding!=='undefined')
+    visibleAtoms=[...new Map([...visibleAtoms,...surrounding].map(a=>[a.index,a])).values()];
   data.residues.forEach((r,i)=>{
     const c=i===0?document.getElementById('color').value:initialColors[i];
     if(type==='sphere')viewer.setStyle(sel(r),{sphere:{scale:0.30,color:c}});
     else if(type==='ball')viewer.setStyle(sel(r),{stick:{radius:0.18,color:c},sphere:{scale:0.24,color:c}});
     else viewer.setStyle(sel(r),{stick:{radius:0.30,color:c}});
   });
+  drawResidueLabels();
   viewer.render();
 }
 function handlePick(atom){
@@ -757,8 +824,17 @@ loadCoordinates();
 ['hb','labels','bondColor'].forEach(id=>document.getElementById(id).addEventListener('change',drawBonds));
 ['style','color','context'].forEach(id=>document.getElementById(id).addEventListener('change',styleModel));
 document.getElementById('radius').addEventListener('change',styleModel);
+document.getElementById('resLabels').addEventListener('change',()=>{drawResidueLabels();viewer.render();});
 document.getElementById('reset').onclick=()=>{for(const x of annotations)viewer.removeShape(x);
   annotations=[];picked=[];status.textContent='Selections reset.';viewer.render();};
+document.getElementById('export').onclick=()=>{
+  if(!model||!visibleAtoms.length){status.textContent='No visible atoms to export.';return;}
+  const format=document.getElementById('exportFormat').value;
+  try{
+    saveText(format==='pdb'?pdbExport(visibleAtoms):cifExport(visibleAtoms),format);
+    status.textContent='Exported '+visibleAtoms.length+' visible atoms.';
+  }catch(err){status.textContent='Export failed: '+err.message;}
+};
 document.getElementById('png').onclick=()=>{
   const link=document.createElement('a');link.href=viewer.pngURI();
   link.download=data.pdb+'_basepair.png';link.click();};
@@ -772,6 +848,7 @@ document.getElementById('share').onclick=async()=>{
     labels:document.getElementById('labels').checked,
     context:document.getElementById('context').value,
     radius:Number(document.getElementById('radius').value),
+    resLabels:labelFields(),
     view:viewer.getView()}};
   url.searchParams.set('bp_view',JSON.stringify(snapshot));
   try{await navigator.clipboard.writeText(url.href);status.textContent='Share link copied.';}
