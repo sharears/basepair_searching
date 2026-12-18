@@ -6,3 +6,5 @@ pyarrow
 py3Dmol
 groq
 duckdb
+matplotlib
+scipy
