@@ -726,11 +726,11 @@ function styleModel(){
       return dx*dx+dy*dy+dz*dz<=cutoff2;
     });
   }
+  let surrounding=[];
   if(context!=='pair'&&centers.length){
     const all=model.selectedAtoms({});
     const centerIndices=new Set(centers.map(a=>a.index));
     const nearbyAtoms=all.filter(a=>!centerIndices.has(a.index)&&nearby(a));
-    let surrounding;
     if(context==='atoms'){
       surrounding=nearbyAtoms;
     }else{
@@ -748,7 +748,7 @@ function styleModel(){
     status.textContent=surrounding.length+' nearby atoms displayed within '+radius+' Å.';
   }
   visibleAtoms=[...new Map(centers.map(a=>[a.index,a])).values()];
-  if(context!=='pair'&&typeof surrounding!=='undefined')
+  if(context!=='pair')
     visibleAtoms=[...new Map([...visibleAtoms,...surrounding].map(a=>[a.index,a])).values()];
   data.residues.forEach((r,i)=>{
     const c=i===0?document.getElementById('color').value:initialColors[i];
