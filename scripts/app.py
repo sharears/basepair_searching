@@ -439,6 +439,19 @@ def distance_distributions(bp, bonds, active_filters=(), criteria_signature=""):
     return output
 
 
+# Shared color assignment for KDE curves and 3D hydrogen-bond annotations.
+# Bond identity is orientation-independent (G.O6-U.N3 == U.N3-G.O6).
+BOND_PALETTE = ["#e41a1c", "#377eb8", "#4daf4a", "#984ea3",
+                "#ff7f00", "#a65628", "#f781bf", "#17becf"]
+
+def bond_key(identity):
+    return "-".join(sorted(str(identity).split("-")))
+
+def bond_colors(identities):
+    return {bond_key(bond): BOND_PALETTE[i % len(BOND_PALETTE)]
+            for i, bond in enumerate(identities)}
+
+
 def show_distance_kde(bp, bonds, active_filters=()):
     signature = json.dumps(st.session_state.get("query_criteria") or {}, sort_keys=True)
     distributions = distance_distributions(bp, tuple(bonds), tuple(active_filters), signature)
@@ -449,6 +462,7 @@ def show_distance_kde(bp, bonds, active_filters=()):
         st.info("Not enough varying hydrogen-bond distances to estimate a KDE.")
         return
     fig, ax = plt.subplots(figsize=(8, 4.2))
+    colors = bond_colors(bonds)
     for bond, bins in valid:
         positions = np.array([b * 0.02 for b, _ in bins], dtype=float)
         weights = np.array([n for _, n in bins], dtype=float)
@@ -465,7 +479,7 @@ def show_distance_kde(bp, bonds, active_filters=()):
         indices = np.rint((positions - x[0]) / 0.02).astype(int)
         np.add.at(hist, indices, weights)
         density = gaussian_filter1d(hist, bandwidth / 0.02) / (n * 0.02)
-        ax.plot(x, density, linewidth=2, label=f"{bond} (n={n:,})")
+        ax.plot(x, density, linewidth=2, color=colors[bond_key(bond)], label=f"{bond} (n={n:,})")
     ax.set_xlabel("Hydrogen-bond distance (Å)")
     ax.set_ylabel("Probability density")
     ax.legend(fontsize=9)
@@ -499,6 +513,7 @@ def render_basepair_3d(pdb_id, chain1, resi1, icode1, chain2, resi2,
     residues = [residue(chain1, resi1, icode1, base1),
                 residue(chain2, resi2, icode2, base2)]
     bonds = []
+    colors = bond_colors(st.session_state.get("parsed_hbonds", []))
     if row is not None:
         for i in range(1, 8):
             identity = clean(row.get(f"atoms_ID_hbond_{i}"))
@@ -516,7 +531,7 @@ def render_basepair_3d(pdb_id, chain1, resi1, icode1, chain2, resi2,
                 else:
                     continue
                 distance = row.get(f"distance_hbond_{i}")
-                bonds.append({"atoms": ends, "recorded": float(distance)
+                bonds.append({"atoms": ends, "color": colors.get(bond_key(identity), "#e41a1c"), "recorded": float(distance)
                               if pd.notna(distance) else None})
             except (ValueError, TypeError):
                 continue
@@ -552,7 +567,7 @@ label{display:inline-flex;gap:4px;align-items:center}
 <label>Style <select id="style"><option value="stick">Sticks</option>
 <option value="ball">Ball and stick</option><option value="sphere">Spheres</option></select></label>
 <label>Residue color <input type="color" id="color" value="#21a36c"></label>
-<label>Bond color <input type="color" id="bondColor" value="#ff2020"></label>
+<label>Bond color <input type="color" id="bondColor" value="#e41a1c"></label>
 <button id="reset">Reset picks</button><button id="png">Save PNG</button>
 <button id="share">Copy share link</button>
 </div>
@@ -566,7 +581,7 @@ let model, picked=[], annotations=[], bondAnnotations=[];
 const initialColors = ['#21a36c','#c87927'];
 if(data.settings){
   document.getElementById('color').value=data.settings.color||initialColors[0];
-  document.getElementById('bondColor').value=data.settings.bondColor||'#ff2020';
+  document.getElementById('bondColor').value=data.settings.bondColor||'#e41a1c';
   document.getElementById('style').value=data.settings.style||'stick';
   document.getElementById('hb').checked=data.settings.hb!==false;
   document.getElementById('labels').checked=!!data.settings.labels;
@@ -597,8 +612,8 @@ function drawBonds(){
       const startPoint={x:a.x+direction.x*t,y:a.y+direction.y*t,z:a.z+direction.z*t};
       const endPoint={x:a.x+direction.x*end,y:a.y+direction.y*end,z:a.z+direction.z*end};
       bondAnnotations.push(viewer.addCylinder({start:startPoint,end:endPoint,
-        radius:0.12,color:document.getElementById('bondColor').value,
-        opacity:0.65,fromCap:1,toCap:1}));
+        radius:0.12,color:bond.color||document.getElementById('bondColor').value,
+        opacity:0.85,fromCap:1,toCap:1}));
     }
     if(document.getElementById('labels').checked){
       const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2};
