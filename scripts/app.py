@@ -1,6 +1,8 @@
 import streamlit as st
 import pandas as pd
 import gdown
+import duckdb
+from pathlib import Path
 import os
 import re
 import json
@@ -265,72 +267,69 @@ def parse_manual_hbonds(bp, manual_text):
 
 
 # ==================================================
-# Efficient hydrogen-bond matching (vectorized)
+# Parquet datasets and DuckDB search
 # ==================================================
-def has_hbond(df, hbond):
-    variants = [hbond, "-".join(hbond.split("-")[::-1])]
-    mask = pd.Series(False, index=df.index)
+BP_FILE = "bp_data.parquet"
+META_FILE = "pdb_info.parquet"
+BP_ID = "1wFfWrJjfSTYxSImN-Pzy_NnmFpAHKMwS"
+META_ID = "1_qteXhBBB4Mcs3bbAt-QBNyCFXgHavoX"
 
-    for i in range(1, 11):
-        col = f"combined_hbond_{i}"
-        if col in df.columns:
-            col_data = df[col].astype(str)
-            local_mask = pd.Series(False, index=df.index)
-            for v in variants:
-                local_mask |= col_data.str.contains(re.escape(v), na=False)
-            mask |= local_mask
+@st.cache_resource
+def database():
+    return duckdb.connect(database=":memory:")
 
-    return mask
-
-
-def find_bp_interest(df, bp, hbonds):
+def search_pairs(bp, hbonds):
+    db = database()
+    parts = bp.split("-")
+    params = [bp, "-".join(parts[::-1])]
+    filters = ["base_pair IN (?, ?)"]
+    for bond in hbonds:
+        rev = "-".join(bond.split("-")[::-1])
+        terms = []
+        for i in range(1, 8):
+            terms.append(f"(atoms_ID_hbond_{i} IN (?, ?))")
+            params.extend([bond, rev])
+        filters.append("(" + " OR ".join(terms) + ")")
+    where = " AND ".join(filters)
+    total = db.execute(
+        f"SELECT COUNT(*) FROM read_parquet('{BP_FILE}') WHERE {where}", params
+    ).fetchone()[0]
+    if not total:
+        return pd.DataFrame(), 0
+    query = f"""
+    WITH hits AS (
+        SELECT * FROM read_parquet('{BP_FILE}') WHERE {where} LIMIT 1000
+    ), meta AS (
+        SELECT resolved_pdb_id, chain_id,
+            MAX(organism_cleaned) AS organism,
+            MAX(rna_identity) AS rna_identity,
+            MAX(rna_class) AS rna_class,
+            MAX(experimental_method) AS experimental_method,
+            MAX(TRY_CAST(resolution AS DOUBLE)) AS resolution
+        FROM read_parquet('{META_FILE}')
+        GROUP BY resolved_pdb_id, chain_id
+    )
+    SELECT hits.*,
+        m1.organism AS organism_res1, m1.rna_identity AS rna_identity_res1,
+        m1.rna_class AS rna_class_res1,
+        m2.organism AS organism_res2, m2.rna_identity AS rna_identity_res2,
+        m2.rna_class AS rna_class_res2,
+        COALESCE(m1.experimental_method, m2.experimental_method) AS experimental_method,
+        COALESCE(m1.resolution, m2.resolution) AS resolution
+    FROM hits
+    LEFT JOIN meta m1 ON hits.PDB_ID=m1.resolved_pdb_id AND hits.chain_ID_res1=m1.chain_id
+    LEFT JOIN meta m2 ON hits.PDB_ID=m2.resolved_pdb_id AND hits.chain_ID_res2=m2.chain_id
     """
-    Search dataframe by base pair and exact hydrogen-bond requirements.
-    """
-    bp_split = bp.split('-')
-    if len(bp_split) != 2:
-        return pd.DataFrame()
-
-    # Normalize base pair orientation (GU == UG)
-    if bp_split[0] != bp_split[1]:
-        bps = [bp, "-".join(bp_split[::-1])]
-    else:
-        bps = [bp]
-
-    mask = df["base_pair"].isin(bps)
-
-    for hbond in hbonds:
-        mask &= has_hbond(df, hbond)
-
-    results = df[mask].copy()
-
-    def extract_bp(row, hbond):
-        variants = [hbond, "-".join(hbond.split("-")[::-1])]
-        for i in range(1, 11):
-            col = f'combined_hbond_{i}'
-            if col in row.index:
-                val = row[col]
-                if isinstance(val, str):
-                    for v in variants:
-                        if v in val:
-                            try:
-                                return float(val.split('_')[-1])
-                            except Exception:
-                                return None
-        return None
-
-    for hbond in hbonds:
-        results[hbond] = results.apply(lambda row: extract_bp(row, hbond), axis=1)
-
-    col_drop = [col for col in results.columns if col.startswith('combined_hbond_')]
-    col_drop += [col for col in results.columns if col.startswith('distance_hbond_')]
-    col_drop += [col for col in results.columns if col.startswith('atoms_ID_hbond_')]
-
-    drop_cols = ['nt1', 'nt2'] + col_drop
-    drop_cols = [c for c in drop_cols if c in results.columns]
-
-    results1 = results.drop(columns=drop_cols)
-    return results1
+    result = db.execute(query, params).df()
+    for bond in hbonds:
+        rev = "-".join(bond.split("-")[::-1])
+        result[bond] = result.apply(
+            lambda row: next(
+                (row[f"distance_hbond_{i}"] for i in range(1, 8)
+                 if row[f"atoms_ID_hbond_{i}"] in (bond, rev)), None
+            ), axis=1
+        )
+    return result, total
 
 
 # ==================================================
@@ -440,69 +439,41 @@ st.markdown(
 
 
 # ==================================================
-# STEP 2 — Initialize session state
+# Google Drive data loading
 # ==================================================
 if "data_loaded" not in st.session_state:
     st.session_state.data_loaded = False
-
-if "df_bp" not in st.session_state:
-    st.session_state.df_bp = None
-
 if "results" not in st.session_state:
     st.session_state.results = None
-
+if "result_count" not in st.session_state:
+    st.session_state.result_count = 0
 if "parsed_hbonds" not in st.session_state:
     st.session_state.parsed_hbonds = []
-
 if "search_error" not in st.session_state:
     st.session_state.search_error = None
 
+def ensure_download(file_id, path):
+    if Path(path).is_file() and Path(path).stat().st_size > 0:
+        return
+    temp = path + ".partial"
+    try:
+        gdown.download(id=file_id, output=temp, quiet=True)
+        if not Path(temp).exists():
+            raise RuntimeError(f"Google Drive download failed: {path}")
+        duckdb.connect().execute("SELECT * FROM read_parquet(?) LIMIT 1", [temp])
+        Path(temp).replace(path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
 
-# ==================================================
-# Data loader (Parquet from Google Drive)
-# ==================================================
-@st.cache_data(show_spinner=True)
-def load_data_from_gdrive():
-    url = 'https://drive.google.com/file/d/1MH0Xjo8RjJMdIoUbpQlUEWrZfpMeG2yX/view?usp=sharing'
-
-    file_id = url.split("/d/")[1].split("/")[0]
-    download_url = f"https://drive.google.com/uc?id={file_id}"
-
-    parquet_file = "data.parquet"
-    gdown.download(download_url, parquet_file, quiet=True)
-
-    df = pd.read_parquet(parquet_file)
-    os.remove(parquet_file)
-
-    suffix_groups = defaultdict(list)
-    for col in df.columns:
-        suffix = "_".join(col.split("_")[-2:])
-        if suffix.startswith("hbond"):
-            suffix_groups[suffix].append(col)
-
-    for suffix, cols in suffix_groups.items():
-        if len(cols) == 2:
-            atom_col, dist_col = sorted(cols)
-            df[f"combined_{suffix}"] = (
-                df[atom_col].astype(str) + "_" +
-                df[dist_col].astype(str)
-            )
-
-    return df
-
-
-# ==================================================
-# STEP 3 — User-triggered heavy action
-# ==================================================
 if st.button("Load database"):
-    with st.spinner("Loading database..."):
-        st.session_state.df_bp = load_data_from_gdrive()
-        st.session_state.data_loaded = True
+    try:
+        with st.spinner("Downloading/opening databases..."):
+            ensure_download(BP_ID, BP_FILE)
+            ensure_download(META_ID, META_FILE)
+            st.session_state.data_loaded = True
+    except Exception as exc:
+        st.error(f"Database download error: {exc}")
 
-
-# ==================================================
-# STEP 4 — Guard clause
-# ==================================================
 if not st.session_state.data_loaded:
     st.info("Click **Load database** to start.")
     st.stop()
@@ -511,7 +482,17 @@ if not st.session_state.data_loaded:
 # ==================================================
 # STEP 5 — Safe zone
 # ==================================================
-df_bp = st.session_state.df_bp
+db = database()
+try:
+    bp_count, pdb_count = db.execute(
+        f"SELECT COUNT(*), COUNT(DISTINCT PDB_ID) FROM read_parquet('{BP_FILE}')"
+    ).fetchone()
+    bp_options = [r[0] for r in db.execute(
+        f"SELECT DISTINCT base_pair FROM read_parquet('{BP_FILE}') ORDER BY base_pair"
+    ).fetchall()]
+except Exception as exc:
+    st.error(f"Unable to query database: {exc}")
+    st.stop()
 
 st.markdown(
     f"""
@@ -526,8 +507,8 @@ st.markdown(
         margin-top: 10px;
         margin-bottom: 10px;
     ">
-        <b>Database loaded:</b> {df_bp['PDB_ID'].nunique():,} unique structures
-        ({len(df_bp):,} base pairs)
+        <b>Database loaded:</b> {pdb_count:,} unique structures
+        ({bp_count:,} base pairs)
     </div>
     """,
     unsafe_allow_html=True
@@ -570,7 +551,7 @@ col1, col2 = st.columns([1, 2])
 with col1:
     bp = st.selectbox(
         "Select base pair",
-        sorted(df_bp["base_pair"].unique()),
+        bp_options,
         key="bp_select"
     )
 
@@ -609,6 +590,7 @@ if st.button("Search"):
     st.session_state.search_error = None
     st.session_state.parsed_hbonds = []
     st.session_state.results = None
+    st.session_state.result_count = 0
 
     if input_mode == "Natural language":
         if not hbond_description.strip():
@@ -631,7 +613,7 @@ if st.button("Search"):
             else:
                 st.session_state.parsed_hbonds = parsed_hbonds
                 with st.spinner("Searching base-pair database..."):
-                    st.session_state.results = find_bp_interest(df_bp, bp, parsed_hbonds)
+                    st.session_state.results, st.session_state.result_count = search_pairs(bp, parsed_hbonds)
 
     else:
         parsed_hbonds = parse_manual_hbonds(bp, manual_hbonds_input)
@@ -664,7 +646,7 @@ if st.session_state.parsed_hbonds:
 results = st.session_state.results
 
 if results is not None:
-    st.markdown(f"### Results ({len(results)} matches)")
+    st.markdown(f"### Results ({st.session_state.result_count:,} matches)")
 
     if results.empty:
         st.info("No matching base pairs found.")
@@ -710,10 +692,10 @@ if results is not None:
                 base2=row["res_ID_res2"]
             )
 
-        st.caption(f"Showing first 1,000 of {len(results)} matches")
+        st.caption(f"Showing {len(results):,} of {st.session_state.result_count:,} matches; download includes displayed matches.")
 
         st.download_button(
-            label="Download full results as CSV",
+            label="Download displayed results as CSV",
             data=results.to_csv(index=False),
             file_name="bp_search_results.csv",
             mime="text/csv"
