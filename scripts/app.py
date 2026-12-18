@@ -116,11 +116,22 @@ Never silently omit unsupported user conditions.
 Request: {user_text}"""
     try:
         response = client.chat.completions.create(
-            model=MODEL_NAME, temperature=0,
-            messages=[{"role": "system", "content": "Return only valid JSON."},
+            model=MODEL_NAME,
+            temperature=0,
+            reasoning_effort="low",
+            max_completion_tokens=4096,
+            response_format={"type": "json_object"},
+            messages=[{"role": "system", "content": "Return one valid JSON object only."},
                       {"role": "user", "content": prompt}])
-        raw = response.choices[0].message.content.strip()
-        raw = re.sub(r"^\x60{3}(?:json)?\\s*|\\s*\x60{3}$", "", raw).strip()
+        choice = response.choices[0]
+        raw = (choice.message.content or "").strip()
+        if not raw:
+            raise ValueError(
+                "The model returned no JSON response"
+                + (f" (finish reason: {choice.finish_reason})" if choice.finish_reason else "")
+                + ". Please retry the search."
+            )
+        raw = re.sub(r"^`{3}(?:json)?\s*|\s*`{3}$", "", raw).strip()
         parsed = json.loads(raw)
         if not isinstance(parsed, dict):
             raise ValueError("Expected JSON object")
