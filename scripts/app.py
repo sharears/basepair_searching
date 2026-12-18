@@ -559,6 +559,9 @@ button{cursor:pointer}button.active{background:#e4efff;border-color:#4383ce}
 label{display:inline-flex;gap:4px;align-items:center}
 </style></head><body>
 <div class="toolbar">
+<label>Show <select id="context"><option value="pair">Base pair only</option>
+<option value="atoms">Nearby atoms</option><option value="residues">Nearby residues</option></select></label>
+<label id="radiusLabel" style="display:none">Within <input type="number" id="radius" min="0.5" max="50" step="0.5" value="5" style="width:65px"> Å</label>
 <label><input type="checkbox" id="hb" checked> H bonds</label>
 <label><input type="checkbox" id="labels"> Distance labels</label>
 <label>Pick <select id="mode"><option value="select">Select atom</option>
@@ -585,6 +588,10 @@ if(data.settings){
   document.getElementById('style').value=data.settings.style||'stick';
   document.getElementById('hb').checked=data.settings.hb!==false;
   document.getElementById('labels').checked=!!data.settings.labels;
+  if(['pair','atoms','residues'].includes(data.settings.context))
+    document.getElementById('context').value=data.settings.context;
+  if(Number.isFinite(Number(data.settings.radius)))
+    document.getElementById('radius').value=Math.min(50,Math.max(0.5,Number(data.settings.radius)));
 }
 function sel(r){const o={chain:r.chain,resi:r.resi};if(r.icode)o.icode=r.icode;return o;}
 function atoms(r){return model.selectedAtoms(sel(r));}
@@ -628,7 +635,42 @@ function drawBonds(){
 function styleModel(){
   if(!model)return;
   const type=document.getElementById('style').value;
-  viewer.setStyle({}, {stick:{radius:0.11,color:'#c6cbd2'}});
+  const context=document.getElementById('context').value;
+  const radiusInput=document.getElementById('radius');
+  const radius=Math.min(50,Math.max(0.5,Number(radiusInput.value)||5));
+  radiusInput.value=radius;
+  document.getElementById('radiusLabel').style.display=context==='pair'?'none':'inline-flex';
+  // Hide all atoms first. Never render the entire structure as background.
+  viewer.setStyle({},{});
+  const centers=data.residues.flatMap(r=>atoms(r));
+  const cutoff2=radius*radius;
+  function nearby(a){
+    return centers.some(c=>{
+      const dx=a.x-c.x,dy=a.y-c.y,dz=a.z-c.z;
+      return dx*dx+dy*dy+dz*dz<=cutoff2;
+    });
+  }
+  if(context!=='pair'&&centers.length){
+    const all=model.selectedAtoms({});
+    const centerIndices=new Set(centers.map(a=>a.index));
+    const nearbyAtoms=all.filter(a=>!centerIndices.has(a.index)&&nearby(a));
+    let surrounding;
+    if(context==='atoms'){
+      surrounding=nearbyAtoms;
+    }else{
+      const residueKeys=new Set(nearbyAtoms.map(a=>
+        JSON.stringify([a.chain,a.resi,a.icode||'',a.model||0])));
+      surrounding=all.filter(a=>residueKeys.has(
+        JSON.stringify([a.chain,a.resi,a.icode||'',a.model||0]))
+        &&!centerIndices.has(a.index));
+    }
+    // Atom index selection avoids leaking styles to unrelated residues.
+    if(surrounding.length){
+      viewer.setStyle({index:surrounding.map(a=>a.index)},
+        {stick:{radius:0.11,color:'#a5aab2'}});
+    }
+    status.textContent=surrounding.length+' nearby atoms displayed within '+radius+' Å.';
+  }
   data.residues.forEach((r,i)=>{
     const c=i===0?document.getElementById('color').value:initialColors[i];
     if(type==='sphere')viewer.setStyle(sel(r),{sphere:{scale:0.30,color:c}});
@@ -700,7 +742,8 @@ async function loadCoordinates(){
 }
 loadCoordinates();
 ['hb','labels','bondColor'].forEach(id=>document.getElementById(id).addEventListener('change',drawBonds));
-['style','color'].forEach(id=>document.getElementById(id).addEventListener('change',styleModel));
+['style','color','context'].forEach(id=>document.getElementById(id).addEventListener('change',styleModel));
+document.getElementById('radius').addEventListener('change',styleModel);
 document.getElementById('reset').onclick=()=>{for(const x of annotations)viewer.removeShape(x);
   annotations=[];picked=[];status.textContent='Selections reset.';viewer.render();};
 document.getElementById('png').onclick=()=>{
@@ -714,6 +757,8 @@ document.getElementById('share').onclick=async()=>{
     style:document.getElementById('style').value,
     hb:document.getElementById('hb').checked,
     labels:document.getElementById('labels').checked,
+    context:document.getElementById('context').value,
+    radius:Number(document.getElementById('radius').value),
     view:viewer.getView()}};
   url.searchParams.set('bp_view',JSON.stringify(snapshot));
   try{await navigator.clipboard.writeText(url.href);status.textContent='Share link copied.';}
