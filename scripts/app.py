@@ -388,7 +388,7 @@ def search_pairs(bp, hbonds, active_filters=()):
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
-def filter_options(bp, bonds, prior_filters, column, query):
+def filter_options(bp, bonds, prior_filters, column, query, criteria_signature=""):
     """Search distinct values in all matches, returning at most 100 suggestions."""
     sql, params = filtered_relation(bp, bonds, prior_filters)
     pattern = f"%{query.strip()}%"
@@ -402,7 +402,7 @@ def filter_options(bp, bonds, prior_filters, column, query):
 
 
 @st.cache_data(show_spinner=False, max_entries=12)
-def distance_distributions(bp, bonds, active_filters=()):
+def distance_distributions(bp, bonds, active_filters=(), criteria_signature=""):
     """Bin bond distances across ALL filtered observations in DuckDB."""
     sql, params = filtered_relation(bp, bonds, active_filters)
     output = {}
@@ -429,7 +429,8 @@ def distance_distributions(bp, bonds, active_filters=()):
 
 
 def show_distance_kde(bp, bonds, active_filters=()):
-    distributions = distance_distributions(bp, tuple(bonds), tuple(active_filters))
+    signature = json.dumps(st.session_state.get("query_criteria") or {}, sort_keys=True)
+    distributions = distance_distributions(bp, tuple(bonds), tuple(active_filters), signature)
     valid = [(bond, bins) for bond, bins in distributions.items()
              if sum(count for _, count in bins) >= 3 and len(bins) >= 2]
     st.subheader("Hydrogen-bond distance distributions")
@@ -836,7 +837,8 @@ if st.session_state.results is not None and st.session_state.parsed_hbonds:
                     suggestions = filter_options(
                         st.session_state.search_bp,
                         tuple(st.session_state.parsed_hbonds),
-                        previous_filters, column, search_text)
+                        previous_filters, column, search_text,
+                        json.dumps(st.session_state.get("query_criteria") or {}, sort_keys=True))
                 except Exception as exc:
                     st.warning(f"Could not load values: {exc}")
                     suggestions = []
