@@ -2,6 +2,8 @@ import streamlit as st
 import pandas as pd
 import gdown
 import duckdb
+import matplotlib.pyplot as plt
+from scipy.ndimage import gaussian_filter1d
 from pathlib import Path
 import os
 import re
@@ -333,6 +335,87 @@ def search_pairs(bp, hbonds):
 
 
 # ==================================================
+# Full-result hydrogen-bond distance KDE (binned Gaussian KDE)
+# ==================================================
+@st.cache_data(show_spinner=False, max_entries=12)
+def distance_distributions(bp, bonds):
+    """Aggregate ALL matching pairs in DuckDB, without a large pandas download."""
+    db = database()
+    parts = bp.split("-")
+    params = [bp, "-".join(parts[::-1])]
+    predicates = ["base_pair IN (?, ?)"]
+    for bond in bonds:
+        rev = "-".join(bond.split("-")[::-1])
+        predicates.append("(" + " OR ".join(
+            f"atoms_ID_hbond_{i} IN (?, ?)" for i in range(1, 8)
+        ) + ")")
+        for _ in range(7):
+            params.extend([bond, rev])
+    where = " AND ".join(predicates)
+    output = {}
+    for bond in bonds:
+        rev = "-".join(bond.split("-")[::-1])
+        # Exactly one distance per base-pair observation for each requested bond.
+        choices = "COALESCE(" + ", ".join(
+            f"CASE WHEN atoms_ID_hbond_{i} IN (?, ?) "
+            f"THEN TRY_CAST(distance_hbond_{i} AS DOUBLE) END"
+            for i in range(1, 8)
+        ) + ")"
+        args = [v for _ in range(7) for v in (bond, rev)] + params
+        query = f"""
+            WITH matched AS (
+                SELECT {choices} AS distance
+                FROM read_parquet('{BP_FILE}')
+                WHERE {where}
+            )
+            SELECT ROUND(distance / 0.02)::INTEGER AS bin,
+                   COUNT(*) AS n
+            FROM matched
+            WHERE distance IS NOT NULL AND isfinite(distance) AND distance > 0
+            GROUP BY 1 ORDER BY 1
+        """
+        output[bond] = db.execute(query, args).fetchall()
+    return output
+
+
+def show_distance_kde(bp, bonds):
+    distributions = distance_distributions(bp, tuple(bonds))
+    valid = [(bond, bins) for bond, bins in distributions.items()
+             if sum(count for _, count in bins) >= 3 and len(bins) >= 2]
+    st.subheader("Hydrogen-bond distance distributions")
+    if not valid:
+        st.info("Not enough varying hydrogen-bond distances to estimate a KDE.")
+        return
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    for bond, bins in valid:
+        positions = np.array([b * 0.02 for b, _ in bins], dtype=float)
+        weights = np.array([n for _, n in bins], dtype=float)
+        n = int(weights.sum())
+        mean = np.average(positions, weights=weights)
+        std = np.sqrt(np.average((positions - mean) ** 2, weights=weights))
+        if std <= 0:
+            continue
+        # Scott's rule; smooth weighted histogram to approximate Gaussian KDE.
+        bandwidth = max(std * n ** (-1 / 5), 0.02)
+        x = np.arange(positions.min() - 4 * bandwidth,
+                      positions.max() + 4 * bandwidth + 0.02, 0.02)
+        hist = np.zeros(len(x))
+        indices = np.rint((positions - x[0]) / 0.02).astype(int)
+        np.add.at(hist, indices, weights)
+        density = gaussian_filter1d(hist, bandwidth / 0.02) / (n * 0.02)
+        ax.plot(x, density, linewidth=2, label=f"{bond} (n={n:,})")
+    ax.set_xlabel("Hydrogen-bond distance (Å)")
+    ax.set_ylabel("Probability density")
+    ax.legend(fontsize=9)
+    ax.grid(alpha=0.2)
+    fig.tight_layout()
+    st.pyplot(fig)
+    plt.close(fig)
+    st.caption("Each curve is normalized separately. KDE uses all matching observations, "
+               "not just the 1,000 displayed rows; distances are binned at 0.02 Å.")
+
+
+# ==================================================
 # 3D structure rendering helper
 # ==================================================
 def render_basepair_3d(
@@ -625,7 +708,7 @@ if st.button("Search"):
         else:
             st.session_state.parsed_hbonds = parsed_hbonds
             with st.spinner("Searching base-pair database..."):
-                st.session_state.results = find_bp_interest(df_bp, bp, parsed_hbonds)
+                st.session_state.results, st.session_state.result_count = search_pairs(bp, parsed_hbonds)
 
 
 # ==================================================
@@ -662,6 +745,11 @@ if results is not None:
             selection_mode="single-row",
             key="bp_results_table",
         )
+
+        try:
+            show_distance_kde(bp, st.session_state.parsed_hbonds)
+        except Exception as exc:
+            st.warning(f"Distance distribution unavailable: {exc}")
 
         selected_rows = table_event.selection.rows
         if selected_rows:
