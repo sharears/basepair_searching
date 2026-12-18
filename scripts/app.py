@@ -553,6 +553,13 @@ const viewer = $3Dmol.createViewer(document.getElementById('viewer'), {backgroun
 const mode = document.getElementById('mode');
 let model, picked=[], annotations=[], bondAnnotations=[];
 const initialColors = ['#21a36c','#c87927'];
+if(data.settings){
+  document.getElementById('color').value=data.settings.color||initialColors[0];
+  document.getElementById('bondColor').value=data.settings.bondColor||'#e0a01b';
+  document.getElementById('style').value=data.settings.style||'stick';
+  document.getElementById('hb').checked=data.settings.hb!==false;
+  document.getElementById('labels').checked=!!data.settings.labels;
+}
 function sel(r){const o={chain:r.chain,resi:r.resi};if(r.icode)o.icode=r.icode;return o;}
 function atoms(r){return model.selectedAtoms(sel(r));}
 function atomFor(r,name){return atoms(r).find(a=>a.atom===name);}
@@ -627,7 +634,9 @@ fetch('https://files.rcsb.org/download/'+encodeURIComponent(data.pdb)+'.pdb')
 .then(text=>{
   model=viewer.addModel(text,'pdb');
   viewer.setClickable({},true,handlePick);
-  styleModel();viewer.zoomTo({or:data.residues.map(sel)});drawBonds();
+  styleModel();viewer.zoomTo({or:data.residues.map(sel)});
+  if(data.settings&&Array.isArray(data.settings.view))viewer.setView(data.settings.view);
+  drawBonds();
 }).catch(err=>status.textContent='Unable to load structure: '+err.message);
 ['hb','labels','bondColor'].forEach(id=>document.getElementById(id).addEventListener('change',drawBonds));
 ['style','color'].forEach(id=>document.getElementById(id).addEventListener('change',styleModel));
@@ -639,7 +648,13 @@ document.getElementById('png').onclick=()=>{
 document.getElementById('share').onclick=async()=>{
   const origin=document.referrer||window.location.href;
   const url=new URL(origin);
-  url.searchParams.set('bp_view',JSON.stringify(data));
+  const snapshot={...data,settings:{color:document.getElementById('color').value,
+    bondColor:document.getElementById('bondColor').value,
+    style:document.getElementById('style').value,
+    hb:document.getElementById('hb').checked,
+    labels:document.getElementById('labels').checked,
+    view:viewer.getView()}};
+  url.searchParams.set('bp_view',JSON.stringify(snapshot));
   try{await navigator.clipboard.writeText(url.href);status.textContent='Share link copied.';}
   catch(err){status.textContent='Clipboard unavailable. Share URL: '+url.href;}
 };
