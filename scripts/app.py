@@ -651,35 +651,22 @@ if results is not None:
     if results.empty:
         st.info("No matching base pairs found.")
     else:
-        st.dataframe(results.head(1000), use_container_width=True)
-
-        # ==================================================
-        # Interactive 3D base-pair viewer
-        # ==================================================
-        st.subheader("Interactive 3D base-pair view")
-
-        selected_idx = st.selectbox(
-            "Select base-pair instance to visualize",
-            results.index,
-            format_func=lambda i: (
-                f"{results.loc[i, 'PDB_ID']} | "
-                f"{results.loc[i, 'chain_ID_res1']}:{results.loc[i, 'res_index_res1']} "
-                f"{results.loc[i, 'res_ID_res1']} — "
-                f"{results.loc[i, 'chain_ID_res2']}:{results.loc[i, 'res_index_res2']} "
-                f"{results.loc[i, 'res_ID_res2']}"
-            ),
-            key="bp_3d_select"
+        # Select a base-pair instance directly from the search results table.
+        # PDB_ID is displayed first to make the row easy to select.
+        display_columns = ["PDB_ID"] + [c for c in results.columns if c != "PDB_ID"]
+        table_event = st.dataframe(
+            results[display_columns].reset_index(drop=True),
+            use_container_width=True,
+            hide_index=True,
+            on_select="rerun",
+            selection_mode="single-row",
+            key="bp_results_table",
         )
 
-        if st.button("Show 3D structure", key="show_3d"):
-            row = results.loc[selected_idx]
-
-            st.caption(
-                f"3D selections: "
-                f"sel1={row['chain_ID_res1']}:{row['res_index_res1']} icode={row.get('icode_res1')} | "
-                f"sel2={row['chain_ID_res2']}:{row['res_index_res2']} icode={row.get('icode_res2')}"
-            )
-
+        selected_rows = table_event.selection.rows
+        if selected_rows:
+            row = results.iloc[selected_rows[0]]
+            st.subheader("Interactive 3D base-pair view")
             render_basepair_3d(
                 pdb_id=row["PDB_ID"],
                 chain1=row["chain_ID_res1"],
@@ -689,7 +676,7 @@ if results is not None:
                 resi2=row["res_index_res2"],
                 icode2=row.get("icode_res2"),
                 base1=row["res_ID_res1"],
-                base2=row["res_ID_res2"]
+                base2=row["res_ID_res2"],
             )
 
         st.caption(f"Showing {len(results):,} of {st.session_state.result_count:,} matches; download includes displayed matches.")
