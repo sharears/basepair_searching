@@ -280,106 +280,145 @@ META_ID = "1_qteXhBBB4Mcs3bbAt-QBNyCFXgHavoX"
 def database():
     return duckdb.connect(database=":memory:")
 
-def search_pairs(bp, hbonds):
-    db = database()
-    parts = bp.split("-")
-    params = [bp, "-".join(parts[::-1])]
-    filters = ["base_pair IN (?, ?)"]
+# Column-aware filters. Metadata fields are joined before filtering.
+FILTER_COLUMNS = {
+    "PDB ID": ("PDB_ID", "category"),
+    "Molecule / RNA identity (residue 1)": ("rna_identity_res1", "category"),
+    "Molecule / RNA identity (residue 2)": ("rna_identity_res2", "category"),
+    "RNA class (residue 1)": ("rna_class_res1", "category"),
+    "RNA class (residue 2)": ("rna_class_res2", "category"),
+    "Organism (residue 1)": ("organism_res1", "category"),
+    "Organism (residue 2)": ("organism_res2", "category"),
+    "Experimental method": ("experimental_method", "category"),
+    "Resolution (Å)": ("resolution", "number"),
+}
+META_SQL = f"""
+    SELECT resolved_pdb_id, chain_id,
+        MAX(organism_cleaned) AS organism,
+        MAX(rna_identity) AS rna_identity,
+        MAX(rna_class) AS rna_class,
+        MAX(experimental_method) AS experimental_method,
+        MAX(TRY_CAST(resolution AS DOUBLE)) AS resolution
+    FROM read_parquet('{META_FILE}')
+    GROUP BY resolved_pdb_id, chain_id
+"""
+
+def filtered_relation(bp, hbonds, active_filters=()):
+    """Return parameterized SQL and arguments for ALL matching observations."""
+    params = [bp, "-".join(bp.split("-")[::-1])]
+    terms = ["base_pair IN (?, ?)"]
     for bond in hbonds:
-        rev = "-".join(bond.split("-")[::-1])
-        terms = []
-        for i in range(1, 8):
-            terms.append(f"(atoms_ID_hbond_{i} IN (?, ?))")
-            params.extend([bond, rev])
-        filters.append("(" + " OR ".join(terms) + ")")
-    where = " AND ".join(filters)
-    total = db.execute(
-        f"SELECT COUNT(*) FROM read_parquet('{BP_FILE}') WHERE {where}", params
-    ).fetchone()[0]
-    if not total:
-        return pd.DataFrame(), 0
-    query = f"""
-    WITH hits AS (
-        SELECT * FROM read_parquet('{BP_FILE}') WHERE {where} LIMIT 1000
-    ), meta AS (
-        SELECT resolved_pdb_id, chain_id,
-            MAX(organism_cleaned) AS organism,
-            MAX(rna_identity) AS rna_identity,
-            MAX(rna_class) AS rna_class,
-            MAX(experimental_method) AS experimental_method,
-            MAX(TRY_CAST(resolution AS DOUBLE)) AS resolution
-        FROM read_parquet('{META_FILE}')
-        GROUP BY resolved_pdb_id, chain_id
-    )
-    SELECT hits.*,
+        reverse = "-".join(bond.split("-")[::-1])
+        terms.append("(" + " OR ".join(
+            f"atoms_ID_hbond_{i} IN (?, ?)" for i in range(1, 8)
+        ) + ")")
+        params.extend([v for _ in range(7) for v in (bond, reverse)])
+    base_where = " AND ".join(terms)
+    select_meta = """
         m1.organism AS organism_res1, m1.rna_identity AS rna_identity_res1,
         m1.rna_class AS rna_class_res1,
         m2.organism AS organism_res2, m2.rna_identity AS rna_identity_res2,
         m2.rna_class AS rna_class_res2,
         COALESCE(m1.experimental_method, m2.experimental_method) AS experimental_method,
         COALESCE(m1.resolution, m2.resolution) AS resolution
-    FROM hits
-    LEFT JOIN meta m1 ON hits.PDB_ID=m1.resolved_pdb_id AND hits.chain_ID_res1=m1.chain_id
-    LEFT JOIN meta m2 ON hits.PDB_ID=m2.resolved_pdb_id AND hits.chain_ID_res2=m2.chain_id
     """
-    result = db.execute(query, params).df()
+    clauses = []
+    for filt in active_filters:
+        column, kind = filt["column"], filt["kind"]
+        if kind == "category":
+            values = list(filt.get("values", ()))
+            if not values:
+                continue
+            placeholders = ", ".join("?" for _ in values)
+            operator = "NOT IN" if filt.get("mode") == "Exclude" else "IN"
+            clauses.append(f'"{column}" {operator} ({placeholders})')
+            params.extend(values)
+        elif kind == "number":
+            numeric = f'TRY_CAST("{column}" AS DOUBLE)'
+            if filt.get("min") is not None:
+                clauses.append(f"{numeric} >= ?")
+                params.append(float(filt["min"]))
+            if filt.get("max") is not None:
+                clauses.append(f"{numeric} <= ?")
+                params.append(float(filt["max"]))
+    sql = f"""
+        WITH matched AS (
+            SELECT * FROM read_parquet('{BP_FILE}') WHERE {base_where}
+        ), enriched AS (
+            SELECT matched.*, {select_meta}
+            FROM matched
+            LEFT JOIN ({META_SQL}) m1
+                ON matched.PDB_ID=m1.resolved_pdb_id AND matched.chain_ID_res1=m1.chain_id
+            LEFT JOIN ({META_SQL}) m2
+                ON matched.PDB_ID=m2.resolved_pdb_id AND matched.chain_ID_res2=m2.chain_id
+        )
+        SELECT * FROM enriched
+        {('WHERE ' + ' AND '.join(clauses)) if clauses else ''}
+    """
+    return sql, params
+
+
+def search_pairs(bp, hbonds, active_filters=()):
+    sql, params = filtered_relation(bp, hbonds, active_filters)
+    db = database()
+    total = db.execute(f"SELECT COUNT(*) FROM ({sql}) filtered", params).fetchone()[0]
+    if not total:
+        return pd.DataFrame(), 0
+    result = db.execute(f"SELECT * FROM ({sql}) filtered LIMIT 1000", params).df()
     for bond in hbonds:
-        rev = "-".join(bond.split("-")[::-1])
+        reverse = "-".join(bond.split("-")[::-1])
         result[bond] = result.apply(
             lambda row: next(
                 (row[f"distance_hbond_{i}"] for i in range(1, 8)
-                 if row[f"atoms_ID_hbond_{i}"] in (bond, rev)), None
+                 if row[f"atoms_ID_hbond_{i}"] in (bond, reverse)), None
             ), axis=1
         )
     return result, total
 
 
-# ==================================================
-# Full-result hydrogen-bond distance KDE (binned Gaussian KDE)
-# ==================================================
+@st.cache_data(show_spinner=False, max_entries=16)
+def filter_options(bp, bonds, prior_filters, column, query):
+    """Search distinct values in all matches, returning at most 100 suggestions."""
+    sql, params = filtered_relation(bp, bonds, prior_filters)
+    pattern = f"%{query.strip()}%"
+    rows = database().execute(
+        f'SELECT DISTINCT CAST("{column}" AS VARCHAR) AS v '
+        f'FROM ({sql}) filtered '
+        f'WHERE "{column}" IS NOT NULL AND CAST("{column}" AS VARCHAR) ILIKE ? '
+        f'ORDER BY v LIMIT 100', params + [pattern]
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
 @st.cache_data(show_spinner=False, max_entries=12)
-def distance_distributions(bp, bonds):
-    """Aggregate ALL matching pairs in DuckDB, without a large pandas download."""
-    db = database()
-    parts = bp.split("-")
-    params = [bp, "-".join(parts[::-1])]
-    predicates = ["base_pair IN (?, ?)"]
-    for bond in bonds:
-        rev = "-".join(bond.split("-")[::-1])
-        predicates.append("(" + " OR ".join(
-            f"atoms_ID_hbond_{i} IN (?, ?)" for i in range(1, 8)
-        ) + ")")
-        for _ in range(7):
-            params.extend([bond, rev])
-    where = " AND ".join(predicates)
+def distance_distributions(bp, bonds, active_filters=()):
+    """Bin bond distances across ALL filtered observations in DuckDB."""
+    sql, params = filtered_relation(bp, bonds, active_filters)
     output = {}
     for bond in bonds:
-        rev = "-".join(bond.split("-")[::-1])
-        # Exactly one distance per base-pair observation for each requested bond.
+        reverse = "-".join(bond.split("-")[::-1])
         choices = "COALESCE(" + ", ".join(
             f"CASE WHEN atoms_ID_hbond_{i} IN (?, ?) "
             f"THEN TRY_CAST(distance_hbond_{i} AS DOUBLE) END"
             for i in range(1, 8)
         ) + ")"
-        args = [v for _ in range(7) for v in (bond, rev)] + params
+        args = [v for _ in range(7) for v in (bond, reverse)] + params
         query = f"""
-            WITH matched AS (
-                SELECT {choices} AS distance
-                FROM read_parquet('{BP_FILE}')
-                WHERE {where}
+            WITH distances AS (
+                SELECT {choices} AS distance FROM ({sql}) filtered
             )
-            SELECT ROUND(distance / 0.02)::INTEGER AS bin,
+            SELECT CAST(ROUND(distance / 0.02) AS INTEGER) AS bin,
                    COUNT(*) AS n
-            FROM matched
+            FROM distances
             WHERE distance IS NOT NULL AND isfinite(distance) AND distance > 0
             GROUP BY 1 ORDER BY 1
         """
-        output[bond] = db.execute(query, args).fetchall()
+        output[bond] = database().execute(query, args).fetchall()
     return output
 
 
-def show_distance_kde(bp, bonds):
-    distributions = distance_distributions(bp, tuple(bonds))
+def show_distance_kde(bp, bonds, active_filters=()):
+    distributions = distance_distributions(bp, tuple(bonds), tuple(active_filters))
     valid = [(bond, bins) for bond, bins in distributions.items()
              if sum(count for _, count in bins) >= 3 and len(bins) >= 2]
     st.subheader("Hydrogen-bond distance distributions")
@@ -532,6 +571,12 @@ if "result_count" not in st.session_state:
     st.session_state.result_count = 0
 if "parsed_hbonds" not in st.session_state:
     st.session_state.parsed_hbonds = []
+if "search_bp" not in st.session_state:
+    st.session_state.search_bp = None
+if "filter_rows" not in st.session_state:
+    st.session_state.filter_rows = []
+if "filter_serial" not in st.session_state:
+    st.session_state.filter_serial = 0
 if "search_error" not in st.session_state:
     st.session_state.search_error = None
 
@@ -671,6 +716,9 @@ with col2:
 # ==================================================
 if st.button("Search"):
     st.session_state.search_error = None
+    st.session_state.search_bp = bp
+    st.session_state.filter_rows = []
+    st.session_state.filter_serial += 1
     st.session_state.parsed_hbonds = []
     st.session_state.results = None
     st.session_state.result_count = 0
@@ -724,6 +772,113 @@ if st.session_state.parsed_hbonds:
 
 
 # ==================================================
+# Optional, cumulative filters (applied to the complete DuckDB result set)
+# ==================================================
+if st.session_state.results is not None and st.session_state.parsed_hbonds:
+    with st.expander("Filter results", expanded=bool(st.session_state.filter_rows)):
+        st.caption("Add filters to narrow all matching observations. "
+                   "Categorical options are searchable; type to find values beyond the first 100.")
+        for idx, item in enumerate(st.session_state.filter_rows):
+            fid = item["id"]
+            left, right = st.columns([5, 1])
+            with left:
+                label = st.selectbox(
+                    f"Filter {idx + 1} — column",
+                    list(FILTER_COLUMNS),
+                    index=list(FILTER_COLUMNS).index(item["label"]),
+                    key=f"filter_col_{fid}",
+                )
+            with right:
+                remove = st.button("Remove", key=f"remove_filter_{fid}")
+            if remove:
+                st.session_state.filter_rows.pop(idx)
+                st.rerun()
+            item["label"] = label
+            column, kind = FILTER_COLUMNS[label]
+            item["column"], item["kind"] = column, kind
+            if kind == "category":
+                mode = st.radio("Keep or remove matching values",
+                                ["Include", "Exclude"], horizontal=True,
+                                key=f"filter_mode_{fid}")
+                search_text = st.text_input(
+                    "Search available values (leave blank for first 100)",
+                    key=f"filter_search_{fid}")
+                previous = tuple(
+                    (f["column"], f["kind"], f.get("mode", "Include"),
+                     tuple(f.get("values", ())), f.get("min"), f.get("max"))
+                    for f in st.session_state.filter_rows[:idx]
+                    if f.get("values") or f.get("min") is not None or f.get("max") is not None
+                )
+                previous_filters = tuple(
+                    dict(column=c, kind=k, mode=m, values=v, min=lo, max=hi)
+                    for c, k, m, v, lo, hi in previous
+                )
+                try:
+                    suggestions = filter_options(
+                        st.session_state.search_bp,
+                        tuple(st.session_state.parsed_hbonds),
+                        previous_filters, column, search_text)
+                except Exception as exc:
+                    st.warning(f"Could not load values: {exc}")
+                    suggestions = []
+                selected = st.multiselect(
+                    "Select one or more values",
+                    options=list(dict.fromkeys(
+                        list(item.get("values", ())) + suggestions)),
+                    default=list(item.get("values", ())),
+                    key=f"filter_values_{fid}",
+                )
+                item["values"] = selected
+                item["mode"] = mode
+            else:
+                lo, hi = st.columns(2)
+                with lo:
+                    lower = st.number_input("Minimum (optional)", value=None,
+                                            key=f"filter_min_{fid}")
+                with hi:
+                    upper = st.number_input("Maximum (optional)", value=None,
+                                            key=f"filter_max_{fid}")
+                item["min"], item["max"] = lower, upper
+        if st.button("+ Add another filter"):
+            st.session_state.filter_serial += 1
+            st.session_state.filter_rows.append({
+                "id": st.session_state.filter_serial,
+                "label": "Molecule / RNA identity (residue 1)",
+                "column": "rna_identity_res1", "kind": "category",
+                "mode": "Include", "values": [],
+            })
+            st.rerun()
+        if st.session_state.filter_rows and st.button("Clear all filters"):
+            st.session_state.filter_rows = []
+            st.rerun()
+
+    active_filters = tuple(
+        dict(column=f["column"], kind=f["kind"],
+             mode=f.get("mode", "Include"),
+             values=tuple(f.get("values", ())),
+             min=f.get("min"), max=f.get("max"))
+        for f in st.session_state.filter_rows
+        if (f.get("values") if f["kind"] == "category"
+            else f.get("min") is not None or f.get("max") is not None)
+    )
+    if active_filters:
+        try:
+            with st.spinner("Applying filters to all matching observations..."):
+                st.session_state.results, st.session_state.result_count = search_pairs(
+                    st.session_state.search_bp,
+                    st.session_state.parsed_hbonds, active_filters)
+        except Exception as exc:
+            st.error(f"Could not apply filters: {exc}")
+    else:
+        # Restore unfiltered matches when filters are cleared.
+        if st.session_state.get("last_filter_signature"):
+            st.session_state.results, st.session_state.result_count = search_pairs(
+                st.session_state.search_bp, st.session_state.parsed_hbonds)
+    st.session_state.last_filter_signature = active_filters
+else:
+    active_filters = ()
+
+# ==================================================
 # Results
 # ==================================================
 results = st.session_state.results
@@ -743,11 +898,11 @@ if results is not None:
             hide_index=True,
             on_select="rerun",
             selection_mode="single-row",
-            key="bp_results_table",
+            key=f"bp_results_table_{st.session_state.filter_serial}_{hash(str(active_filters))}",
         )
 
         try:
-            show_distance_kde(bp, st.session_state.parsed_hbonds)
+            show_distance_kde(st.session_state.search_bp, st.session_state.parsed_hbonds, active_filters)
         except Exception as exc:
             st.warning(f"Distance distribution unavailable: {exc}")
 
