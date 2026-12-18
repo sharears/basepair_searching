@@ -650,15 +650,40 @@ function handlePick(atom){
     picked=[];viewer.render();
   }
 }
-fetch('https://files.rcsb.org/download/'+encodeURIComponent(data.pdb)+'.pdb')
-.then(r=>{if(!r.ok)throw Error('PDB coordinate download failed ('+r.status+')');return r.text();})
-.then(text=>{
-  model=viewer.addModel(text,'pdb');
-  viewer.setClickable({},true,handlePick);
-  styleModel();viewer.zoomTo({or:data.residues.map(sel)});
-  if(data.settings&&Array.isArray(data.settings.view))viewer.setView(data.settings.view);
-  drawBonds();
-}).catch(err=>status.textContent='Unable to load structure: '+err.message);
+async function loadCoordinates(){
+  // Large RNA structures (especially ribosomes) often have no legacy .pdb file.
+  // RCSB mmCIF is the primary archive format and supports these structures.
+  const base='https://files.rcsb.org/download/'+encodeURIComponent(data.pdb);
+  const errors=[];
+  for(const format of ['cif','pdb']){
+    try{
+      const response=await fetch(base+'.'+format);
+      if(!response.ok)throw Error(format.toUpperCase()+' HTTP '+response.status);
+      const text=await response.text();
+      const candidate=viewer.addModel(text,format);
+      if(!candidate.selectedAtoms({}).length){
+        viewer.removeModel(candidate);
+        throw Error(format.toUpperCase()+' contained no readable atoms');
+      }
+      model=candidate;
+      viewer.setClickable({},true,handlePick);
+      styleModel();
+      const selected=data.residues.map(r=>atoms(r).length);
+      if(selected.some(n=>n===0)){
+        status.textContent='Structure loaded, but selected residue(s) were not found. '
+          +'Check chain IDs and residue numbering ('+selected.join(', ')+').';
+      }else{
+        viewer.zoomTo({or:data.residues.map(sel)});
+        drawBonds();
+      }
+      if(data.settings&&Array.isArray(data.settings.view))viewer.setView(data.settings.view);
+      viewer.render();
+      return;
+    }catch(error){errors.push(error.message);}
+  }
+  status.textContent='Unable to load coordinates for '+data.pdb+': '+errors.join('; ');
+}
+loadCoordinates();
 ['hb','labels','bondColor'].forEach(id=>document.getElementById(id).addEventListener('change',drawBonds));
 ['style','color'].forEach(id=>document.getElementById(id).addEventListener('change',styleModel));
 document.getElementById('reset').onclick=()=>{for(const x of annotations)viewer.removeShape(x);
