@@ -536,6 +536,10 @@ def render_basepair_3d(pdb_id, chain1, resi1, icode1, chain2, resi2,
             except (ValueError, TypeError):
                 continue
 
+    if row is not None:
+        for i, item in enumerate(residues, 1):
+            item["rna_type"] = clean(row.get(f"rna_class_res{i}")) or clean(row.get(f"rna_identity_res{i}"))
+            item["molecule"] = clean(row.get(f"molecule_cleaned_res{i}")) or clean(row.get(f"rna_identity_res{i}"))
     payload = {"pdb": clean(pdb_id).upper(), "residues": residues, "bonds": bonds}
     viewer_html = molecular_viewer_html(payload)
     st.components.v1.html(viewer_html, height=690, scrolling=False)
@@ -562,6 +566,13 @@ label{display:inline-flex;gap:4px;align-items:center}
 <label>Show <select id="context"><option value="pair">Base pair only</option>
 <option value="atoms">Nearby atoms</option><option value="residues">Nearby residues</option></select></label>
 <label id="radiusLabel" style="display:none">Within <input type="number" id="radius" min="0.5" max="50" step="0.5" value="5" style="width:65px"> Å</label>
+<label>Residue labels <select id="resLabels" multiple size="3" title="Cmd/Ctrl-click to select fields">
+<option value="chain">Chain ID</option><option value="base">Residue ID</option>
+<option value="resi">Residue index</option><option value="rna_type">RNA type</option>
+<option value="molecule">Molecule</option></select></label>
+<label>Export <select id="exportFormat"><option value="pdb">PDB (.pdb)</option>
+<option value="cif">mmCIF (.cif)</option></select></label>
+<button id="export">Download structure</button>
 <label><input type="checkbox" id="hb" checked> H bonds</label>
 <label><input type="checkbox" id="labels"> Distance labels</label>
 <label>Pick <select id="mode"><option value="select">Select atom</option>
@@ -580,7 +591,7 @@ const data = __DATA__;
 const status = document.getElementById('status');
 const viewer = $3Dmol.createViewer(document.getElementById('viewer'), {backgroundColor:'white'});
 const mode = document.getElementById('mode');
-let model, picked=[], annotations=[], bondAnnotations=[];
+let model, picked=[], annotations=[], bondAnnotations=[], residueAnnotations=[], visibleAtoms=[];
 const initialColors = ['#21a36c','#c87927'];
 if(data.settings){
   document.getElementById('color').value=data.settings.color||initialColors[0];
@@ -588,6 +599,8 @@ if(data.settings){
   document.getElementById('style').value=data.settings.style||'stick';
   document.getElementById('hb').checked=data.settings.hb!==false;
   document.getElementById('labels').checked=!!data.settings.labels;
+  if(Array.isArray(data.settings.resLabels))
+    [...document.getElementById('resLabels').options].forEach(o=>o.selected=data.settings.resLabels.includes(o.value));
   if(['pair','atoms','residues'].includes(data.settings.context))
     document.getElementById('context').value=data.settings.context;
   if(Number.isFinite(Number(data.settings.radius)))
