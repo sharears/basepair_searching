@@ -469,69 +469,182 @@ def show_distance_kde(bp, bonds, active_filters=()):
 # ==================================================
 # 3D structure rendering helper
 # ==================================================
-def render_basepair_3d(
-    pdb_id,
-    chain1, resi1, icode1,
-    chain2, resi2, icode2,
-    base1=None, base2=None
-):
-    view = py3Dmol.view(query=f"pdb:{str(pdb_id).lower()}", width=700, height=520)
-    view.setBackgroundColor("white")
+def render_basepair_3d(pdb_id, chain1, resi1, icode1, chain2, resi2,
+                       icode2, base1=None, base2=None, row=None):
+    """3Dmol.js molecular viewer with picking, measurements and bond annotations."""
+    import html
+    import math
+    from urllib.parse import quote
 
-    base_colors = {"A": "orange", "G": "green", "C": "cyan", "U": "brown"}
+    def clean(value):
+        if value is None or pd.isna(value):
+            return ""
+        return str(value).strip()
 
-    def norm_chain(x):
-        return str(x).strip()
+    def residue(chain, index, insertion, base):
+        return {"chain": clean(chain), "resi": int(float(index)),
+                "icode": clean(insertion), "base": clean(base)}
 
-    def norm_resi(x):
-        return int(float(x))
+    residues = [residue(chain1, resi1, icode1, base1),
+                residue(chain2, resi2, icode2, base2)]
+    bonds = []
+    if row is not None:
+        for i in range(1, 8):
+            identity = clean(row.get(f"atoms_ID_hbond_{i}"))
+            if not identity or "-" not in identity:
+                continue
+            try:
+                left, right = identity.split("-", 1)
+                first_base, first_atom = left.split(".", 1)
+                second_base, second_atom = right.split(".", 1)
+                # Orient each recorded bond to the two selected residues.
+                if first_base == residues[0]["base"] and second_base == residues[1]["base"]:
+                    ends = [first_atom, second_atom]
+                elif first_base == residues[1]["base"] and second_base == residues[0]["base"]:
+                    ends = [second_atom, first_atom]
+                else:
+                    continue
+                distance = row.get(f"distance_hbond_{i}")
+                bonds.append({"atoms": ends, "recorded": float(distance)
+                              if pd.notna(distance) else None})
+            except (ValueError, TypeError):
+                continue
 
-    def norm_icode(x):
-        if x is None or (isinstance(x, float) and pd.isna(x)):
-            return None
-        s = str(x).strip()
-        if not s or s.lower() == "nan":
-            return None
-        return s
+    payload = {"pdb": clean(pdb_id).upper(), "residues": residues, "bonds": bonds}
+    viewer_html = molecular_viewer_html(payload)
+    st.components.v1.html(viewer_html, height=690, scrolling=False)
 
-    def make_sel(chain, resi, icode):
-        sel = {"chain": norm_chain(chain), "resi": norm_resi(resi)}
-        ic = norm_icode(icode)
-        if ic:
-            sel["icode"] = ic
-        return sel
 
-    sel1 = make_sel(chain1, resi1, icode1)
-    sel2 = make_sel(chain2, resi2, icode2)
-
-    view.setStyle({}, {"stick": {"radius": 0.12, "color": "lightgray"}})
-    view.zoomTo()
-
-    view.setStyle(
-        sel1,
-        {"stick": {"radius": 0.30, "color": base_colors.get(str(base1).strip(), "orange")}}
-    )
-    view.setStyle(
-        sel2,
-        {"stick": {"radius": 0.30, "color": base_colors.get(str(base2).strip(), "green")}}
-    )
-
-    view.zoomTo({"or": [sel1, sel2]})
-
-    label1 = f"{norm_chain(chain1)}:{norm_resi(resi1)}{norm_icode(icode1) or ''}"
-    label2 = f"{norm_chain(chain2)}:{norm_resi(resi2)}{norm_icode(icode2) or ''}"
-
-    view.addLabel(
-        f"{str(pdb_id).upper()}  {label1} – {label2}",
-        {
-            "fontColor": "black",
-            "backgroundColor": "white",
-            "borderColor": "gray",
-            "borderThickness": 1
-        }
-    )
-
-    st.components.v1.html(view._make_html(), height=540)
+def molecular_viewer_html(payload):
+    """Standalone viewer; also used for links to shared individual base pairs."""
+    import html
+    import json
+    safe = json.dumps(payload, allow_nan=False).replace("<", "\\u003c")
+    return """
+<!doctype html><html><head><meta charset="utf-8">
+<script src="https://3Dmol.org/build/3Dmol-min.js"></script>
+<style>
+body{font:13px system-ui,Arial;margin:0;color:#253040}
+.toolbar{display:flex;flex-wrap:wrap;gap:7px;align-items:center;padding:7px 2px}
+button,select,input{font:inherit;border:1px solid #c8d0da;border-radius:5px;padding:5px;background:white}
+button{cursor:pointer}button.active{background:#e4efff;border-color:#4383ce}
+#viewer{height:510px;position:relative;border:1px solid #d8dce2;border-radius:8px}
+#status{padding:7px 3px;min-height:18px;color:#475569}
+label{display:inline-flex;gap:4px;align-items:center}
+</style></head><body>
+<div class="toolbar">
+<label><input type="checkbox" id="hb" checked> H bonds</label>
+<label><input type="checkbox" id="labels"> Distance labels</label>
+<label>Pick <select id="mode"><option value="select">Select atom</option>
+<option value="distance">Distance (2 atoms)</option>
+<option value="angle">Angle (3 atoms)</option></select></label>
+<label>Style <select id="style"><option value="stick">Sticks</option>
+<option value="ball">Ball and stick</option><option value="sphere">Spheres</option></select></label>
+<label>Residue color <input type="color" id="color" value="#21a36c"></label>
+<label>Bond color <input type="color" id="bondColor" value="#e0a01b"></label>
+<button id="reset">Reset picks</button><button id="png">Save PNG</button>
+<button id="share">Copy share link</button>
+</div>
+<div id="viewer"></div><div id="status">Loading molecular structure…</div>
+<script>
+const data = __DATA__;
+const status = document.getElementById('status');
+const viewer = $3Dmol.createViewer(document.getElementById('viewer'), {backgroundColor:'white'});
+const mode = document.getElementById('mode');
+let model, picked=[], annotations=[], bondAnnotations=[];
+const initialColors = ['#21a36c','#c87927'];
+function sel(r){const o={chain:r.chain,resi:r.resi};if(r.icode)o.icode=r.icode;return o;}
+function atoms(r){return model.selectedAtoms(sel(r));}
+function atomFor(r,name){return atoms(r).find(a=>a.atom===name);}
+function xyz(a){return {x:a.x,y:a.y,z:a.z};}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);}
+function clearAnnotations(){for(const x of annotations)viewer.removeShape(x);annotations=[];
+  picked=[];viewer.removeAllLabels();drawBonds();}
+function drawBonds(){
+  for(const x of bondAnnotations){viewer.removeShape(x);}bondAnnotations=[];
+  // Recreate labels after clearing the viewer's label layer.
+  viewer.removeAllLabels();
+  if(!document.getElementById('hb').checked){viewer.render();return;}
+  let drawn=0;
+  for(const bond of data.bonds){
+    const a=atomFor(data.residues[0],bond.atoms[0]);
+    const b=atomFor(data.residues[1],bond.atoms[1]);
+    if(!a||!b)continue;
+    bondAnnotations.push(viewer.addLine({start:xyz(a),end:xyz(b),dashed:true,
+      dashLength:0.13,gapLength:0.10,color:document.getElementById('bondColor').value}));
+    if(document.getElementById('labels').checked){
+      const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2};
+      viewer.addLabel(dist(a,b).toFixed(2)+' Å',{position:mid,fontSize:11,
+        fontColor:'black',backgroundColor:'white',backgroundOpacity:0.75});
+    }
+    drawn++;
+  }
+  status.textContent=drawn+' recorded hydrogen bond(s) drawn. Click atoms to inspect or measure.';
+  viewer.render();
+}
+function styleModel(){
+  if(!model)return;
+  const type=document.getElementById('style').value;
+  viewer.setStyle({}, {stick:{radius:0.11,color:'#c6cbd2'}});
+  data.residues.forEach((r,i)=>{
+    const c=i===0?document.getElementById('color').value:initialColors[i];
+    if(type==='sphere')viewer.setStyle(sel(r),{sphere:{scale:0.30,color:c}});
+    else if(type==='ball')viewer.setStyle(sel(r),{stick:{radius:0.18,color:c},sphere:{scale:0.24,color:c}});
+    else viewer.setStyle(sel(r),{stick:{radius:0.30,color:c}});
+  });
+  viewer.render();
+}
+function handlePick(atom){
+  const label=atom.chain+':'+atom.resi+' '+atom.atom;
+  if(mode.value==='select'){
+    picked=[atom];status.textContent='Selected '+label;
+    viewer.addSphere({center:xyz(atom),radius:0.43,color:'#ed3f62',opacity:0.65});
+    viewer.render();return;
+  }
+  const target=mode.value==='angle'?3:2;
+  picked.push(atom);status.textContent='Picked '+picked.length+'/'+target+': '+label;
+  if(picked.length===target){
+    if(target===2){
+      const d=dist(picked[0],picked[1]);
+      annotations.push(viewer.addLine({start:xyz(picked[0]),end:xyz(picked[1]),
+        dashed:true,color:'#d32662',dashLength:0.12,gapLength:0.08}));
+      status.textContent='Distance: '+d.toFixed(3)+' Å';
+    }else{
+      const a=picked[0],b=picked[1],c=picked[2];
+      const u=[a.x-b.x,a.y-b.y,a.z-b.z],v=[c.x-b.x,c.y-b.y,c.z-b.z];
+      const dot=u.reduce((sum,x,i)=>sum+x*v[i],0);
+      const len=Math.hypot(...u)*Math.hypot(...v);
+      const angle=len?Math.acos(Math.max(-1,Math.min(1,dot/len)))*180/Math.PI:NaN;
+      annotations.push(viewer.addLine({start:xyz(a),end:xyz(b),color:'#d32662'}));
+      annotations.push(viewer.addLine({start:xyz(b),end:xyz(c),color:'#d32662'}));
+      status.textContent='Angle (middle atom vertex): '+angle.toFixed(2)+'°';
+    }
+    picked=[];viewer.render();
+  }
+}
+viewer.setClickable({},true,handlePick);
+fetch('https://files.rcsb.org/download/'+encodeURIComponent(data.pdb)+'.pdb')
+.then(r=>{if(!r.ok)throw Error('PDB coordinate download failed ('+r.status+')');return r.text();})
+.then(text=>{
+  model=viewer.addModel(text,'pdb');
+  styleModel();viewer.zoomTo({or:data.residues.map(sel)});drawBonds();
+}).catch(err=>status.textContent='Unable to load structure: '+err.message);
+['hb','labels','bondColor'].forEach(id=>document.getElementById(id).addEventListener('change',drawBonds));
+['style','color'].forEach(id=>document.getElementById(id).addEventListener('change',styleModel));
+document.getElementById('reset').onclick=()=>{for(const x of annotations)viewer.removeShape(x);
+  annotations=[];picked=[];status.textContent='Selections reset.';viewer.render();};
+document.getElementById('png').onclick=()=>{
+  const link=document.createElement('a');link.href=viewer.pngURI();
+  link.download=data.pdb+'_basepair.png';link.click();};
+document.getElementById('share').onclick=async()=>{
+  const origin=document.referrer||window.location.href;
+  const url=new URL(origin);
+  url.searchParams.set('bp_view',JSON.stringify(data));
+  try{await navigator.clipboard.writeText(url.href);status.textContent='Share link copied.';}
+  catch(err){status.textContent='Clipboard unavailable. Share URL: '+url.href;}
+};
+</script></body></html>
+""".replace("__DATA__", safe)
 
 
 # ==================================================
@@ -941,6 +1054,7 @@ if results is not None:
                 icode2=row.get("icode_res2"),
                 base1=row["res_ID_res1"],
                 base2=row["res_ID_res2"],
+                row=row,
             )
 
         st.caption(f"Showing {len(results):,} of {st.session_state.result_count:,} matches; download includes displayed matches.")
