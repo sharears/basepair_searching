@@ -495,7 +495,7 @@ def show_distance_kde(bp, bonds, active_filters=()):
 # 3D structure rendering helper
 # ==================================================
 def render_basepair_3d(pdb_id, chain1, resi1, icode1, chain2, resi2,
-                       icode2, base1=None, base2=None, row=None):
+                       icode2, base1=None, base2=None, row=None, batch_rows=None):
     """3Dmol.js molecular viewer with picking, measurements and bond annotations."""
     import html
     import math
@@ -540,9 +540,9 @@ def render_basepair_3d(pdb_id, chain1, resi1, icode1, chain2, resi2,
         for i, item in enumerate(residues, 1):
             item["rna_type"] = clean(row.get(f"rna_class_res{i}")) or clean(row.get(f"rna_identity_res{i}"))
             item["molecule"] = clean(row.get(f"molecule_cleaned_res{i}")) or clean(row.get(f"rna_identity_res{i}"))
-    payload = {"pdb": clean(pdb_id).upper(), "residues": residues, "bonds": bonds}
+    payload = {"pdb": clean(pdb_id).upper(), "residues": residues, "bonds": bonds, "batch": batch_rows or []}
     viewer_html = molecular_viewer_html(payload)
-    st.components.v1.html(viewer_html, height=690, scrolling=False)
+    st.components.v1.html(viewer_html, height=900, scrolling=False)
 
 
 def molecular_viewer_html(payload):
@@ -553,6 +553,7 @@ def molecular_viewer_html(payload):
     return """
 <!doctype html><html><head><meta charset="utf-8">
 <script src="https://3Dmol.org/build/3Dmol-min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
 body{font:15px system-ui,Arial;margin:0;color:#f8fafc;background:#171717}
 .toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 5px;color:#fff;font-size:15px}
@@ -587,7 +588,7 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
 <label><input type="checkbox" id="labels"> Distance labels</label>
 <label>Pick <select id="mode"><option value="select">Select atom</option>
 <option value="distance">Distance (2 atoms)</option>
-<option value="angle">Angle (3 atoms)</option></select></label>
+<option value="angle">Angle (3 atoms)</option><option value="dihedral">Dihedral (4 atoms)</option></select></label>
 <label>Style <select id="style"><option value="stick">Sticks</option>
 <option value="ball">Ball and stick</option><option value="sphere">Spheres</option></select></label>
 <label>Residue color <input type="color" id="color" value="#21a36c"></label>
@@ -596,12 +597,24 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
 <button id="share">Copy share link</button>
 </div>
 <div id="viewer"></div><div id="status">Loading molecular structure…</div>
+<div id="batchPanel" style="padding:10px 5px;border-top:1px solid #555">
+  <strong>Batch tools — <span id="batchCount">0</span> displayed matches</strong>
+  <div class="toolbar">
+    <label>Batch format <select id="batchFormat"><option value="cif">mmCIF</option><option value="pdb">PDB</option></select></label>
+    <button id="batchClips">Download clipped structures (ZIP)</button>
+    <button id="batchMeasure" disabled>Calculate selected measurement for all</button>
+    <button id="batchCsv" style="display:none">Download measurement CSV</button>
+  </div>
+  <div id="batchProgress" role="status" style="color:#e2e8f0;font-size:13px"></div>
+  <div id="batchChart" style="font-size:13px"></div>
+</div>
 <script>
 const data = __DATA__;
 const status = document.getElementById('status');
 const viewer = $3Dmol.createViewer(document.getElementById('viewer'), {backgroundColor:'white'});
 const mode = document.getElementById('mode');
 let model, picked=[], annotations=[], bondAnnotations=[], residueAnnotations=[], visibleAtoms=[];
+let measurementDefinition=null,batchResults=[],batchBusy=false;
 const chainMetadata=new Map();
 const initialColors = ['#21a36c','#c87927'];
 if(data.settings){
@@ -622,6 +635,29 @@ function atoms(r){return model.selectedAtoms(sel(r));}
 function atomFor(r,name){return atoms(r).find(a=>a.atom===name);}
 function xyz(a){return {x:a.x,y:a.y,z:a.z};}
 function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);}
+function measure(type,arr){
+  if(type==='distance')return dist(arr[0],arr[1]);
+  const diff=(a,b)=>[a.x-b.x,a.y-b.y,a.z-b.z];
+  const dot=(a,b)=>a.reduce((v,x,i)=>v+x*b[i],0);
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  const norm=a=>Math.hypot(...a);
+  if(type==='angle'){
+    const u=diff(arr[0],arr[1]),v=diff(arr[2],arr[1]),d=norm(u)*norm(v);
+    return d>1e-10?Math.acos(Math.max(-1,Math.min(1,dot(u,v)/d)))*180/Math.PI:NaN;
+  }
+  const b0=diff(arr[0],arr[1]),b1=diff(arr[2],arr[1]),b2=diff(arr[3],arr[2]);
+  const length=norm(b1);if(length<1e-10)return NaN;
+  const axis=b1.map(x=>x/length);
+  const v=b0.map((x,i)=>x-dot(b0,axis)*axis[i]);
+  const w=b2.map((x,i)=>x-dot(b2,axis)*axis[i]);
+  if(norm(v)<1e-10||norm(w)<1e-10)return NaN;
+  return Math.atan2(dot(cross(axis,v),w),dot(v,w))*180/Math.PI;
+}
+function atomRole(a){
+  const i=data.residues.findIndex(r=>r.chain===a.chain&&r.resi===a.resi&&(r.icode||'')===(a.icode||''));
+  if(i>=0)return {role:i,atom:a.atom};
+  return {chain:a.chain,resi:a.resi,icode:a.icode||'',atom:a.atom};
+}
 function clearAnnotations(){for(const x of annotations)viewer.removeShape(x);annotations=[];
   picked=[];viewer.removeAllLabels();drawBonds();}
 function drawBonds(){
@@ -779,24 +815,16 @@ function handlePick(atom){
     viewer.addSphere({center:xyz(atom),radius:0.43,color:'#ed3f62',opacity:0.65});
     viewer.render();return;
   }
-  const target=mode.value==='angle'?3:2;
+  const type=mode.value,target=type==='dihedral'?4:type==='angle'?3:2;
   picked.push(atom);status.textContent='Picked '+picked.length+'/'+target+': '+label;
   if(picked.length===target){
-    if(target===2){
-      const d=dist(picked[0],picked[1]);
-      annotations.push(viewer.addLine({start:xyz(picked[0]),end:xyz(picked[1]),
-        dashed:true,color:'#d32662',dashLength:0.12,gapLength:0.08}));
-      status.textContent='Distance: '+d.toFixed(3)+' Å';
-    }else{
-      const a=picked[0],b=picked[1],c=picked[2];
-      const u=[a.x-b.x,a.y-b.y,a.z-b.z],v=[c.x-b.x,c.y-b.y,c.z-b.z];
-      const dot=u.reduce((sum,x,i)=>sum+x*v[i],0);
-      const len=Math.hypot(...u)*Math.hypot(...v);
-      const angle=len?Math.acos(Math.max(-1,Math.min(1,dot/len)))*180/Math.PI:NaN;
-      annotations.push(viewer.addLine({start:xyz(a),end:xyz(b),color:'#d32662'}));
-      annotations.push(viewer.addLine({start:xyz(b),end:xyz(c),color:'#d32662'}));
-      status.textContent='Angle (middle atom vertex): '+angle.toFixed(2)+'°';
-    }
+    const value=measure(type,picked);
+    for(let i=1;i<picked.length;i++)
+      annotations.push(viewer.addLine({start:xyz(picked[i-1]),end:xyz(picked[i]),color:'#d32662'}));
+    const unit=type==='distance'?' Å':'°';
+    status.textContent=type+' ('+picked.map(a=>a.atom).join('–')+'): '+(Number.isFinite(value)?value.toFixed(3)+unit:'undefined geometry');
+    measurementDefinition={type,atoms:picked.map(atomRole)};
+    document.getElementById('batchMeasure').disabled=!(data.batch||[]).length;
     picked=[];viewer.render();
   }
 }
@@ -865,7 +893,7 @@ loadCoordinates();
 ['style','color','context'].forEach(id=>document.getElementById(id).addEventListener('change',styleModel));
 document.getElementById('radius').addEventListener('change',styleModel);
 document.querySelectorAll('#labelChoices input').forEach(el=>el.addEventListener('change',()=>{drawResidueLabels();viewer.render();}));
-document.getElementById('reset').onclick=()=>{for(const x of annotations)viewer.removeShape(x);
+document.getElementById('reset').onclick=()=>{measurementDefinition=null;document.getElementById('batchMeasure').disabled=true;for(const x of annotations)viewer.removeShape(x);
   annotations=[];picked=[];status.textContent='Selections reset.';viewer.render();};
 document.getElementById('export').onclick=()=>{
   if(!model||!visibleAtoms.length){status.textContent='No visible atoms to export.';return;}
@@ -875,6 +903,7 @@ document.getElementById('export').onclick=()=>{
     status.textContent='Exported '+visibleAtoms.length+' visible atoms.';
   }catch(err){status.textContent='Export failed: '+err.message;}
 };
+mode.addEventListener('change',()=>{picked=[];measurementDefinition=null;document.getElementById('batchMeasure').disabled=true;});
 document.getElementById('png').onclick=()=>{
   const link=document.createElement('a');link.href=viewer.pngURI();
   link.download=data.pdb+'_basepair.png';link.click();};
@@ -1337,6 +1366,17 @@ if results is not None:
                 base1=row["res_ID_res1"],
                 base2=row["res_ID_res2"],
                 row=row,
+                batch_rows=[
+                    {"pdb": str(r["PDB_ID"]).strip().upper(),
+                     "residues": [
+                         {"chain": str(r[f"chain_ID_res{i}"]).strip(),
+                          "resi": int(float(r[f"res_index_res{i}"])),
+                          "icode": "" if pd.isna(r.get(f"icode_res{i}")) else str(r.get(f"icode_res{i}")).strip()}
+                         for i in (1, 2)]}
+                    for _, r in results.iterrows()
+                    if pd.notna(r.get("PDB_ID"))
+                    and all(pd.notna(r.get(f"res_index_res{i}")) for i in (1, 2))
+                ],
             )
 
         st.caption(f"Showing {len(results):,} of {st.session_state.result_count:,} matches; download includes displayed matches.")
