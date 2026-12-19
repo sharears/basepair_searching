@@ -907,6 +907,168 @@ mode.addEventListener('change',()=>{picked=[];measurementDefinition=null;documen
 document.getElementById('png').onclick=()=>{
   const link=document.createElement('a');link.href=viewer.pngURI();
   link.download=data.pdb+'_basepair.png';link.click();};
+
+const batch=(data.batch||[]);
+document.getElementById('batchCount').textContent=batch.length;
+let stopBatch=false;
+function batchMessage(msg){document.getElementById('batchProgress').textContent=msg;}
+function downloadBlob(blob,name){
+  const url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+function safeName(row,i){
+  const raw=row.pdb+'_'+row.residues.map(r=>r.chain+'-'+r.resi+(r.icode||'')).join('_')+'_'+(i+1);
+  return raw.replace(/[^A-Za-z0-9_.-]/g,'_').slice(0,150);
+}
+function rowAtoms(m,r){return m.selectedAtoms(sel(r));}
+function clippedAtoms(m,row,context,radius){
+  const centers=row.residues.flatMap(r=>rowAtoms(m,r));
+  if(!centers.length)return [];
+  if(context==='pair')return centers;
+  const centerIds=new Set(centers.map(a=>a.index)),cutoff2=radius*radius;
+  const all=m.selectedAtoms({});
+  const near=all.filter(a=>!centerIds.has(a.index)&&centers.some(c=>{
+    const dx=a.x-c.x,dy=a.y-c.y,dz=a.z-c.z;
+    return dx*dx+dy*dy+dz*dz<=cutoff2;
+  }));
+  let extra=near;
+  if(context==='residues'){
+    const keys=new Set(near.map(a=>JSON.stringify([a.chain,a.resi,a.icode||'',a.model||0])));
+    extra=all.filter(a=>!centerIds.has(a.index)&&keys.has(JSON.stringify([a.chain,a.resi,a.icode||'',a.model||0])));
+  }
+  return [...new Map([...centers,...extra].map(a=>[a.index,a])).values()];
+}
+function correspondingAtoms(m,row,definition){
+  return definition.atoms.map(item=>{
+    const residue=item.role!==undefined?row.residues[item.role]:item;
+    return rowAtoms(m,residue).find(a=>a.atom===item.atom);
+  });
+}
+function csvQuote(v){return '"'+String(v===undefined||v===null?'':v).replace(/"/g,'""')+'"';}
+function measurementCsv(){
+  const cols=['PDB_ID','chain1','resi1','icode1','chain2','resi2','icode2','measurement','atoms','value','unit','status'];
+  return [cols.join(','),...batchResults.map(r=>cols.map(k=>csvQuote(r[k])).join(','))].join('\n')+'\n';
+}
+function showDistribution(){
+  const container=document.getElementById('batchChart');
+  container.replaceChildren();
+  const values=batchResults.map(r=>r.value).filter(v=>typeof v==='number'&&Number.isFinite(v));
+  if(!values.length){container.textContent='No valid measurements to plot.';return;}
+  const min=Math.min(...values),max=Math.max(...values),bins=20;
+  const counts=Array(bins).fill(0),width=max-min||1;
+  for(const value of values)counts[Math.min(bins-1,Math.floor((value-min)/width*bins))]++;
+  const highest=Math.max(...counts);
+  const heading=document.createElement('div');
+  heading.textContent='Distribution: '+values.length+' valid / '+batchResults.length+' observations. Range: '+min.toFixed(2)+' to '+max.toFixed(2);
+  container.append(heading);
+  const chart=document.createElement('div');
+  chart.style.cssText='display:flex;align-items:flex-end;gap:2px;height:105px;max-width:620px;margin:10px 0';
+  for(let i=0;i<bins;i++){
+    const bar=document.createElement('div');
+    bar.style.cssText='flex:1;background:#58a6ff;min-height:1px;height:'+Math.max(1,counts[i]/highest*100)+'%';
+    bar.title=(min+i*width/bins).toFixed(2)+'–'+(min+(i+1)*width/bins).toFixed(2)+': '+counts[i];
+    chart.append(bar);
+  }
+  container.append(chart);
+}
+async function runBatch(kind){
+  if(batchBusy||!batch.length)return;
+  if(kind==='measure'&&!measurementDefinition){batchMessage('Select atoms for a measurement first.');return;}
+  if(kind==='clips'&&typeof JSZip==='undefined'){batchMessage('ZIP library unavailable. Please retry.');return;}
+  batchBusy=true;stopBatch=false;
+  document.getElementById('batchClips').disabled=true;
+  document.getElementById('batchMeasure').disabled=true;
+  document.getElementById('batchCsv').style.display='none';
+  document.getElementById('batchChart').replaceChildren();
+  const context=document.getElementById('context').value;
+  const radius=Math.min(50,Math.max(0.5,Number(document.getElementById('radius').value)||5));
+  const format=document.getElementById('batchFormat').value;
+  const definition=measurementDefinition;
+  const zip=kind==='clips'?new JSZip():null;
+  const errors=[],cache=new Map();
+  batchResults=[];
+  // Work sequentially and remove each temporary model to limit browser memory.
+  try{
+    for(let i=0;i<batch.length;i++){
+      const row=batch[i];
+      batchMessage('Processing '+(i+1)+' / '+batch.length+' ('+row.pdb+'); failures: '+errors.length);
+      await new Promise(resolve=>setTimeout(resolve,0));
+      let temporary=null;
+      try{
+        let entry=cache.get(row.pdb);
+        if(!entry){
+          const base='https://files.rcsb.org/download/'+encodeURIComponent(row.pdb);
+          let lastError='';
+          for(const formatName of ['cif','pdb']){
+            try{
+              const response=await fetch(base+'.'+formatName);
+              if(!response.ok)throw Error('HTTP '+response.status);
+              entry={text:await response.text(),format:formatName};
+              break;
+            }catch(e){lastError=e.message;}
+          }
+          if(!entry)throw Error('Coordinates unavailable: '+lastError);
+          cache.set(row.pdb,entry);
+          // Avoid retaining hundreds of full ribosome structures in memory.
+          if(cache.size>2)cache.delete(cache.keys().next().value);
+        }
+        temporary=viewer.addModel(entry.text,entry.format);
+        if(kind==='clips'){
+          const selected=clippedAtoms(temporary,row,context,radius);
+          if(!selected.length)throw Error('Base-pair residues not found');
+          const output=format==='pdb'?pdbExport(selected):cifExport(selected);
+          zip.file(safeName(row,i)+'.'+format,output);
+        }else{
+          const selected=correspondingAtoms(temporary,row,definition);
+          const valid=selected.every(Boolean);
+          const value=valid?measure(definition.type,selected):NaN;
+          const r1=row.residues[0],r2=row.residues[1];
+          batchResults.push({
+            PDB_ID:row.pdb,chain1:r1.chain,resi1:r1.resi,icode1:r1.icode||'',
+            chain2:r2.chain,resi2:r2.resi,icode2:r2.icode||'',
+            measurement:definition.type,
+            atoms:definition.atoms.map(a=>(a.role===undefined?'context':'res'+(a.role+1))+'.'+a.atom).join(';'),
+            value:Number.isFinite(value)?Number(value.toFixed(5)):'',
+            unit:definition.type==='distance'?'Å':'degrees',
+            status:!valid?'missing atom':Number.isFinite(value)?'ok':'undefined geometry'
+          });
+        }
+      }catch(err){
+        errors.push(safeName(row,i)+': '+err.message);
+        if(kind==='measure'){
+          const r1=row.residues[0],r2=row.residues[1];
+          batchResults.push({PDB_ID:row.pdb,chain1:r1.chain,resi1:r1.resi,icode1:r1.icode||'',
+            chain2:r2.chain,resi2:r2.resi,icode2:r2.icode||'',measurement:definition.type,
+            atoms:definition.atoms.map(a=>a.atom).join(';'),value:'',unit:definition.type==='distance'?'Å':'degrees',status:err.message});
+        }
+      }finally{
+        if(temporary)viewer.removeModel(temporary);
+      }
+    }
+    if(kind==='clips'){
+      if(errors.length)zip.file('failed_observations.txt',errors.join('\n')+'\n');
+      batchMessage('Packaging '+(batch.length-errors.length)+' structures as ZIP…');
+      const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:1}},
+        progress=>batchMessage('Packaging ZIP: '+progress.percent.toFixed(0)+'%'));
+      downloadBlob(blob,'basepair_clips_'+context+'_'+radius+'A.zip');
+      batchMessage('Downloaded '+(batch.length-errors.length)+' clipped structures. '+errors.length+' failures (listed in ZIP).');
+    }else{
+      showDistribution();
+      document.getElementById('batchCsv').style.display='inline-block';
+      batchMessage('Calculated '+batchResults.filter(r=>r.status==='ok').length+' / '+batch.length+' measurements. Download CSV for individual results and failures.');
+    }
+  }catch(e){batchMessage('Batch failed: '+e.message);}
+  finally{
+    batchBusy=false;
+    document.getElementById('batchClips').disabled=false;
+    document.getElementById('batchMeasure').disabled=!measurementDefinition;
+    viewer.render();
+  }
+}
+document.getElementById('batchClips').onclick=()=>runBatch('clips');
+document.getElementById('batchMeasure').onclick=()=>runBatch('measure');
+document.getElementById('batchCsv').onclick=()=>downloadBlob(new Blob([measurementCsv()],{type:'text/csv'}),'basepair_measurements.csv');
+
 document.getElementById('share').onclick=async()=>{
   const origin=document.referrer||window.location.href;
   const url=new URL(origin);
