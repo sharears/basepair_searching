@@ -947,7 +947,7 @@ function correspondingAtoms(m,row,definition){
 function csvQuote(v){return '"'+String(v===undefined||v===null?'':v).replace(/"/g,'""')+'"';}
 function measurementCsv(){
   const cols=['PDB_ID','chain1','resi1','icode1','chain2','resi2','icode2','measurement','atoms','value','unit','status'];
-  return [cols.join(','),...batchResults.map(r=>cols.map(k=>csvQuote(r[k])).join(','))].join('\n')+'\n';
+  return [cols.join(','),...batchResults.map(r=>cols.map(k=>csvQuote(r[k])).join(','))].join('\\n')+'\\n';
 }
 function showDistribution(){
   const container=document.getElementById('batchChart');
@@ -1046,7 +1046,7 @@ async function runBatch(kind){
       }
     }
     if(kind==='clips'){
-      if(errors.length)zip.file('failed_observations.txt',errors.join('\n')+'\n');
+      if(errors.length)zip.file('failed_observations.txt',errors.join('\\n')+'\\n');
       batchMessage('Packaging '+(batch.length-errors.length)+' structures as ZIP…');
       const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:1}},
         progress=>batchMessage('Packaging ZIP: '+progress.percent.toFixed(0)+'%'));
@@ -1072,7 +1072,7 @@ document.getElementById('batchCsv').onclick=()=>downloadBlob(new Blob([measureme
 document.getElementById('share').onclick=async()=>{
   const origin=document.referrer||window.location.href;
   const url=new URL(origin);
-  const snapshot={...data,settings:{color:document.getElementById('color').value,
+  const snapshot={...data,batch:[],settings:{color:document.getElementById('color').value,
     bondColor:document.getElementById('bondColor').value,
     style:document.getElementById('style').value,
     hb:document.getElementById('hb').checked,
