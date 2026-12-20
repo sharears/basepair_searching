@@ -98,11 +98,16 @@ def parse_hbond_description_with_llm(bp, user_text):
         st.session_state.search_error = "Groq API key unavailable."
         return None
     prompt = f"""Translate the RNA base-pair search into JSON only.
-Selected base pair: {bp}. Allowed atoms: {ALLOWED_ATOMS}.
+Selected base pair: {bp} (All means any base pair). Allowed atoms: {ALLOWED_ATOMS}.
+Hydrogen bonds are optional if the user describes molecule identities or other filters.
+Recognize tRNA and mRNA pairs, including tRNA-Phe, tRNA-alanine, mRNA fragment, transfer RNA, and messenger RNA.
+Map those to molecule1 and molecule2, without imposing an order.
+Do not invent hydrogen bonds when the user did not request any.
 Return an object with keys:
 hbonds (list of atom pairs such as G.O6-U.N3),
 chain_relation (null/same/different),
 rna_type (null/string), rna_scope (either/both),
+molecule1 (null/string), molecule2 (null/string),
 organism (null/string), organism_scope (either/both),
 experimental_method (null/string), exclude_method (null/string),
 resolution_min (null/number), resolution_max (null/number),
@@ -143,6 +148,7 @@ Request: {user_text}"""
 
 def validate_search(parsed, bp):
     allowed = {"hbonds", "chain_relation", "rna_type", "rna_scope",
+               "molecule1", "molecule2",
                "organism", "organism_scope", "experimental_method",
                "exclude_method", "resolution_min", "resolution_max",
                "residue1_index", "residue2_index", "unsupported"}
@@ -151,8 +157,10 @@ def validate_search(parsed, bp):
     if parsed.get("unsupported"):
         raise ValueError("Unsupported conditions: " + ", ".join(map(str, parsed["unsupported"])))
     raw = parsed.get("hbonds")
-    if not isinstance(raw, list) or not raw:
-        raise ValueError("Please specify a recognizable hydrogen-bond pattern.")
+    if not isinstance(raw, list):
+        raise ValueError("Hydrogen bonds must be a list (possibly empty).")
+    if not raw and not any(parsed.get(k) for k in ("molecule1", "molecule2", "rna_type", "organism", "chain_relation", "experimental_method", "residue1_index", "residue2_index")):
+        raise ValueError("Describe at least one hydrogen bond or biological/structural condition.")
     bonds = validate_hbonds(raw, bp)
     if len(bonds) != len(raw):
         raise ValueError("An interpreted hydrogen bond is invalid.")
@@ -180,9 +188,11 @@ def validate_search(parsed, bp):
 
 
 def search_summary(bp, bonds, criteria):
-    parts = [f"Base pair: {bp}", "Hydrogen bonds: " + ", ".join(bonds)]
+    parts = [f"Base pair: {bp}", "Hydrogen bonds: " + (", ".join(bonds) if bonds else "Any")]
     if criteria.get("chain_relation"):
         parts.append("Chains: " + criteria["chain_relation"])
+    if criteria.get("molecule1") or criteria.get("molecule2"):
+        parts.append("Molecules: " + " / ".join(str(criteria.get(k) or "Any") for k in ("molecule1", "molecule2")))
     for field, label in (("rna_type", "RNA"), ("organism", "Organism"),
                          ("experimental_method", "Method"), ("exclude_method", "Exclude method")):
         if criteria.get(field):
@@ -285,15 +295,18 @@ META_SQL = f"""
 
 def filtered_relation(bp, hbonds, active_filters=()):
     """Return parameterized SQL and arguments for ALL matching observations."""
-    params = [bp, "-".join(bp.split("-")[::-1])]
-    terms = ["base_pair IN (?, ?)"]
+    params = []
+    terms = []
+    if bp != "All":
+        terms.append("base_pair IN (?, ?)")
+        params.extend([bp, "-".join(bp.split("-")[::-1])])
     for bond in hbonds:
         reverse = "-".join(bond.split("-")[::-1])
         terms.append("(" + " OR ".join(
             f"atoms_ID_hbond_{i} IN (?, ?)" for i in range(1, 8)
         ) + ")")
         params.extend([v for _ in range(7) for v in (bond, reverse)])
-    base_where = " AND ".join(terms)
+    base_where = " AND ".join(terms) if terms else "TRUE"
     bond_columns = []
     for j, bond in enumerate(hbonds):
         reverse = "-".join(bond.split("-")[::-1])
@@ -353,6 +366,34 @@ def filtered_relation(bp, hbonds, active_filters=()):
                 exprs = [f"COALESCE({col}, '') ILIKE ?" for col in cols]
                 params.extend([f"%{v}%"] * 2)
             clauses.append("(" + joiner.join(exprs) + ")")
+    # Match molecule annotations in either orientation.
+    def molecule_pattern(name):
+        value = str(name).strip().lower()
+        if value in ("trna", "transfer rna", "transfer-rna"):
+            return r"(^|[^a-z])(?:t[ -]?rna|transfer[ -]?rna)([^a-z]|$)"
+        if value in ("mrna", "messenger rna", "messenger-rna"):
+            return r"(^|[^a-z])(?:m[ -]?rna|messenger[ -]?rna)([^a-z]|$)"
+        return re.escape(value)
+
+    def molecule_match(side, name):
+        pattern = molecule_pattern(name)
+        return (f"(regexp_matches(COALESCE(rna_identity_res{side}, ''), ?, 'i') "
+                f"OR regexp_matches(COALESCE(rna_class_res{side}, ''), ?, 'i'))", [pattern, pattern])
+
+    m1, m2 = criteria.get("molecule1"), criteria.get("molecule2")
+    if m1 and m2:
+        a1, p1 = molecule_match(1, m1)
+        b2, p2 = molecule_match(2, m2)
+        a2, p3 = molecule_match(2, m1)
+        b1, p4 = molecule_match(1, m2)
+        clauses.append(f"(({a1} AND {b2}) OR ({a2} AND {b1}))")
+        params.extend(p1 + p2 + p3 + p4)
+    elif m1 or m2:
+        name = m1 or m2
+        a1, p1 = molecule_match(1, name)
+        a2, p2 = molecule_match(2, name)
+        clauses.append(f"({a1} OR {a2})")
+        params.extend(p1 + p2)
     if criteria.get("experimental_method"):
         clauses.append("COALESCE(experimental_method, '') ILIKE ?")
         params.append(f"%{criteria['experimental_method']}%")
@@ -714,7 +755,7 @@ function drawResidueLabels(){
     const center={x:group.reduce((n,b)=>n+b.x,0)/group.length,
       y:group.reduce((n,b)=>n+b.y,0)/group.length,
       z:group.reduce((n,b)=>n+b.z,0)/group.length};
-    residueAnnotations.push(viewer.addLabel(label,{position:center,fontSize:11,
+    residueAnnotations.push(viewer.addLabel(label,{position:center,fontSize:19,
       fontColor:'#16213a',backgroundColor:'white',backgroundOpacity:0.8}));
   }
 }
@@ -1217,7 +1258,7 @@ try:
     bp_count, pdb_count = db.execute(
         f"SELECT COUNT(*), COUNT(DISTINCT PDB_ID) FROM read_parquet('{BP_FILE}')"
     ).fetchone()
-    bp_options = [r[0] for r in db.execute(
+    bp_options = ["All"] + [r[0] for r in db.execute(
         f"SELECT DISTINCT base_pair FROM read_parquet('{BP_FILE}') ORDER BY base_pair"
     ).fetchall()]
 except Exception as exc:
@@ -1295,10 +1336,10 @@ with col2:
 
     if input_mode == "Natural language":
         hbond_description = st.text_area(
-            "Describe hydrogen bonds and optional biological/structural conditions",
+            "Describe hydrogen bonds, RNA molecule identities, or other conditions",
             placeholder=(
-                "Example: standard Watson–Crick G-C hydrogen bonds, "
-                "with G.O6 to C.N4, G.N1 to C.N3, and G.N2 to C.O2"
+                "Example: find all base pairs between tRNA and mRNA; "
+                "or standard Watson–Crick G-C hydrogen bonds"
             ),
             key="hbond_description",
             height=120
@@ -1330,7 +1371,7 @@ if st.button("Search"):
 
     if input_mode == "Natural language":
         if not hbond_description.strip():
-            st.session_state.search_error = "Please describe at least one hydrogen bond."
+            st.session_state.search_error = "Describe hydrogen bonds or biological/structural search conditions."
         else:
             with st.spinner("Interpreting search conditions..."):
                 parsed = parse_hbond_description_with_llm(bp, hbond_description)
@@ -1377,7 +1418,7 @@ if st.session_state.parsed_hbonds:
 # ==================================================
 # Optional, cumulative filters (applied to the complete DuckDB result set)
 # ==================================================
-if st.session_state.results is not None and st.session_state.parsed_hbonds:
+if st.session_state.results is not None:
     available_filter_columns = dict(FILTER_COLUMNS)
     for j, bond in enumerate(st.session_state.parsed_hbonds):
         available_filter_columns[f"Distance: {bond} (Å)"] = (f"bond_distance_{j + 1}", "number")
