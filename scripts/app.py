@@ -643,10 +643,15 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
   <div class="toolbar">
     <label>Batch format <select id="batchFormat"><option value="cif">mmCIF</option><option value="pdb">PDB</option></select></label>
     <button id="batchClips">Download clipped structures (ZIP)</button>
-    <button id="batchMeasure" disabled>Calculate selected measurement for all</button>
+    <button id="batchMeasure" disabled>Calculate saved measurements for all</button>
     <button id="batchCsv" style="display:none">Download measurement CSV</button>
   </div>
-  <div id="batchProgress" role="status" style="color:#e2e8f0;font-size:13px"></div>
+  <div style="padding:6px 0"><button id="saveMeasure" disabled>Add current measurement</button>
+<button id="clearMeasures">Clear saved measurements</button>
+<button id="exportMeasures">Export measurement list</button>
+<label style="color:white">Import list <input type="file" id="importMeasures" accept=".json,application/json" style="max-width:200px"></label></div>
+<div id="measurementList" style="padding:6px;color:#fff;font-size:15px">No measurements saved.</div>
+<div id="batchProgress" role="status" style="color:#e2e8f0;font-size:13px"></div>
   <div id="batchChart" style="font-size:13px"></div>
 </div>
 <script>
@@ -656,6 +661,7 @@ const viewer = $3Dmol.createViewer(document.getElementById('viewer'), {backgroun
 const mode = document.getElementById('mode');
 let model, picked=[], annotations=[], bondAnnotations=[], residueAnnotations=[], visibleAtoms=[];
 let measurementDefinition=null,batchResults=[],batchBusy=false;
+let savedMeasurements=[];
 const chainMetadata=new Map();
 const initialColors = ['#21a36c','#c87927'];
 if(data.settings){
@@ -865,7 +871,8 @@ function handlePick(atom){
     const unit=type==='distance'?' Å':'°';
     status.textContent=type+' ('+picked.map(a=>a.atom).join('–')+'): '+(Number.isFinite(value)?value.toFixed(3)+unit:'undefined geometry');
     measurementDefinition={type,atoms:picked.map(atomRole)};
-    document.getElementById('batchMeasure').disabled=!(data.batch||[]).length;
+    document.getElementById('saveMeasure').disabled=false;
+    document.getElementById('batchMeasure').disabled=!savedMeasurements.length||!(data.batch||[]).length;
     picked=[];viewer.render();
   }
 }
@@ -934,7 +941,7 @@ loadCoordinates();
 ['style','color','context'].forEach(id=>document.getElementById(id).addEventListener('change',styleModel));
 document.getElementById('radius').addEventListener('change',styleModel);
 document.querySelectorAll('#labelChoices input').forEach(el=>el.addEventListener('change',()=>{drawResidueLabels();viewer.render();}));
-document.getElementById('reset').onclick=()=>{measurementDefinition=null;document.getElementById('batchMeasure').disabled=true;for(const x of annotations)viewer.removeShape(x);
+document.getElementById('reset').onclick=()=>{measurementDefinition=null;document.getElementById('saveMeasure').disabled=true;for(const x of annotations)viewer.removeShape(x);
   annotations=[];picked=[];status.textContent='Selections reset.';viewer.render();};
 document.getElementById('export').onclick=()=>{
   if(!model||!visibleAtoms.length){status.textContent='No visible atoms to export.';return;}
@@ -944,11 +951,59 @@ document.getElementById('export').onclick=()=>{
     status.textContent='Exported '+visibleAtoms.length+' visible atoms.';
   }catch(err){status.textContent='Export failed: '+err.message;}
 };
-mode.addEventListener('change',()=>{picked=[];measurementDefinition=null;document.getElementById('batchMeasure').disabled=true;});
+mode.addEventListener('change',()=>{picked=[];measurementDefinition=null;document.getElementById('saveMeasure').disabled=true;});
 document.getElementById('png').onclick=()=>{
   const link=document.createElement('a');link.href=viewer.pngURI();
   link.download=data.pdb+'_basepair.png';link.click();};
 
+function measurementLabel(def){
+  return def.type+' ('+def.atoms.map(a=>(a.role===undefined?'context':'res'+(a.role+1))+'.'+a.atom).join('–')+')';
+}
+function renderMeasurementList(){
+  const area=document.getElementById('measurementList');
+  area.replaceChildren();
+  if(!savedMeasurements.length)area.textContent='No measurements saved. Pick atoms, then click Add current measurement.';
+  savedMeasurements.forEach((def,i)=>{
+    const line=document.createElement('div');line.style.cssText='margin:5px 0;display:flex;gap:10px;align-items:center';
+    const name=document.createElement('input');name.value=def.name;name.title='Rename measurement';name.style.width='170px';
+    name.onchange=()=>{def.name=name.value.trim()||'Measurement '+(i+1);name.value=def.name;};
+    const info=document.createElement('span');info.textContent=measurementLabel(def);
+    const remove=document.createElement('button');remove.textContent='Remove';remove.onclick=()=>{savedMeasurements.splice(i,1);renderMeasurementList();};
+    line.append(name,info,remove);area.append(line);
+  });
+  document.getElementById('batchMeasure').disabled=!savedMeasurements.length||!(data.batch||[]).length;
+}
+document.getElementById('saveMeasure').onclick=()=>{
+  if(!measurementDefinition)return;
+  savedMeasurements.push({type:measurementDefinition.type,atoms:measurementDefinition.atoms.map(a=>({...a})),
+    name:'Measurement '+(savedMeasurements.length+1)});
+  renderMeasurementList();
+};
+document.getElementById('clearMeasures').onclick=()=>{savedMeasurements=[];renderMeasurementList();};
+document.getElementById('exportMeasures').onclick=()=>{
+  if(!savedMeasurements.length)return;
+  downloadBlob(new Blob([JSON.stringify({version:1,measurements:savedMeasurements},null,2)],{type:'application/json'}),'basepair_measurement_list.json');
+};
+document.getElementById('importMeasures').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  try{
+    const obj=JSON.parse(await file.text());
+    if(!Array.isArray(obj.measurements)||obj.measurements.length>100)throw Error('Invalid list');
+    for(const def of obj.measurements){
+      if(!['distance','angle','dihedral'].includes(def.type))throw Error('Invalid measurement type');
+      const n=def.type==='distance'?2:def.type==='angle'?3:4;
+      if(!Array.isArray(def.atoms)||def.atoms.length!==n)throw Error('Invalid atom count');
+      for(const a of def.atoms){
+        if(!a||typeof a.atom!=='string'||a.atom.length>12||(![0,1].includes(a.role)&&a.role!==undefined))
+          throw Error('Invalid atom mapping');
+      }
+    }
+    savedMeasurements=obj.measurements.map((d,i)=>({type:d.type,atoms:d.atoms,
+      name:String(d.name||'Measurement '+(i+1)).slice(0,100)}));
+    renderMeasurementList();
+  }catch(err){batchMessage('Cannot import measurement list: '+err.message);}
+  e.target.value='';
+};
 const batch=(data.batch||[]);
 document.getElementById('batchCount').textContent=batch.length;
 let stopBatch=false;
@@ -987,34 +1042,52 @@ function correspondingAtoms(m,row,definition){
 }
 function csvQuote(v){return '"'+String(v===undefined||v===null?'':v).replace(/"/g,'""')+'"';}
 function measurementCsv(){
-  const cols=['PDB_ID','chain1','resi1','icode1','chain2','resi2','icode2','measurement','atoms','value','unit','status'];
-  return [cols.join(','),...batchResults.map(r=>cols.map(k=>csvQuote(r[k])).join(','))].join('\\n')+'\\n';
+  const identity=['PDB_ID','chain1','resi1','icode1','chain2','resi2','icode2'];
+  const names=savedMeasurements.map((d,i)=>'M'+(i+1)+'_'+d.name.replace(/[^A-Za-z0-9_-]/g,'_'));
+  const cols=[...identity,...names,...names.map(n=>n+'_status')];
+  const grouped=new Map();
+  for(const result of batchResults){
+    const key=result.rowIndex;
+    if(!grouped.has(key))grouped.set(key,{...result});
+    const item=grouped.get(key);
+    item[names[result.measureIndex]]=result.value;
+    item[names[result.measureIndex]+'_status']=result.status;
+  }
+  return [cols.map(csvQuote).join(','),...grouped.values().map(row=>cols.map(k=>csvQuote(row[k])).join(','))].join('\\n')+'\\n';
 }
 function showDistribution(){
-  const container=document.getElementById('batchChart');
-  container.replaceChildren();
-  const values=batchResults.map(r=>r.value).filter(v=>typeof v==='number'&&Number.isFinite(v));
-  if(!values.length){container.textContent='No valid measurements to plot.';return;}
-  const min=Math.min(...values),max=Math.max(...values),bins=20;
-  const counts=Array(bins).fill(0),width=max-min||1;
-  for(const value of values)counts[Math.min(bins-1,Math.floor((value-min)/width*bins))]++;
-  const highest=Math.max(...counts);
-  const heading=document.createElement('div');
-  heading.textContent='Distribution: '+values.length+' valid / '+batchResults.length+' observations. Range: '+min.toFixed(2)+' to '+max.toFixed(2);
-  container.append(heading);
-  const chart=document.createElement('div');
-  chart.style.cssText='display:flex;align-items:flex-end;gap:2px;height:105px;max-width:620px;margin:10px 0';
-  for(let i=0;i<bins;i++){
-    const bar=document.createElement('div');
-    bar.style.cssText='flex:1;background:#58a6ff;min-height:1px;height:'+Math.max(1,counts[i]/highest*100)+'%';
-    bar.title=(min+i*width/bins).toFixed(2)+'–'+(min+(i+1)*width/bins).toFixed(2)+': '+counts[i];
-    chart.append(bar);
+  const container=document.getElementById('batchChart');container.replaceChildren();
+  if(!batchResults.length){container.textContent='No measurements available.';return;}
+  const selector=document.createElement('select');
+  savedMeasurements.forEach((def,i)=>{const opt=document.createElement('option');opt.value=i;opt.textContent=def.name+' — '+measurementLabel(def);selector.append(opt);});
+  container.append(selector);
+  const plot=document.createElement('div');container.append(plot);
+  function draw(){
+    plot.replaceChildren();
+    const values=batchResults.filter(r=>r.measureIndex===Number(selector.value)).map(r=>r.value).filter(v=>typeof v==='number'&&Number.isFinite(v));
+    if(!values.length){plot.textContent='No valid measurements to plot.';return;}
+    const min=Math.min(...values),max=Math.max(...values),bins=20;
+    const counts=Array(bins).fill(0),width=max-min||1;
+    for(const value of values)counts[Math.min(bins-1,Math.floor((value-min)/width*bins))]++;
+    const highest=Math.max(...counts);
+    const heading=document.createElement('div');
+    heading.textContent='Distribution: '+values.length+' valid / '+batch.length+' observations. Range: '+min.toFixed(2)+' to '+max.toFixed(2);
+    plot.append(heading);
+    const chart=document.createElement('div');
+    chart.style.cssText='display:flex;align-items:flex-end;gap:2px;height:105px;max-width:620px;margin:10px 0';
+    for(let i=0;i<bins;i++){
+      const bar=document.createElement('div');
+      bar.style.cssText='flex:1;background:#58a6ff;min-height:1px;height:'+Math.max(1,counts[i]/highest*100)+'%';
+      bar.title=(min+i*width/bins).toFixed(2)+'–'+(min+(i+1)*width/bins).toFixed(2)+': '+counts[i];
+      chart.append(bar);
+    }
+    plot.append(chart);
   }
-  container.append(chart);
+  selector.onchange=draw;draw();
 }
 async function runBatch(kind){
   if(batchBusy||!batch.length)return;
-  if(kind==='measure'&&!measurementDefinition){batchMessage('Select atoms for a measurement first.');return;}
+  if(kind==='measure'&&!savedMeasurements.length){batchMessage('Add at least one measurement first.');return;}
   if(kind==='clips'&&typeof JSZip==='undefined'){batchMessage('ZIP library unavailable. Please retry.');return;}
   batchBusy=true;stopBatch=false;
   document.getElementById('batchClips').disabled=true;
@@ -1024,7 +1097,7 @@ async function runBatch(kind){
   const context=document.getElementById('context').value;
   const radius=Math.min(50,Math.max(0.5,Number(document.getElementById('radius').value)||5));
   const format=document.getElementById('batchFormat').value;
-  const definition=measurementDefinition;
+  const definitions=savedMeasurements.map(d=>({...d,atoms:d.atoms.map(a=>({...a}))}));
   const zip=kind==='clips'?new JSZip():null;
   const errors=[],cache=new Map();
   batchResults=[];
@@ -1060,27 +1133,26 @@ async function runBatch(kind){
           const output=format==='pdb'?pdbExport(selected):cifExport(selected);
           zip.file(safeName(row,i)+'.'+format,output);
         }else{
-          const selected=correspondingAtoms(temporary,row,definition);
-          const valid=selected.every(Boolean);
-          const value=valid?measure(definition.type,selected):NaN;
           const r1=row.residues[0],r2=row.residues[1];
-          batchResults.push({
-            PDB_ID:row.pdb,chain1:r1.chain,resi1:r1.resi,icode1:r1.icode||'',
-            chain2:r2.chain,resi2:r2.resi,icode2:r2.icode||'',
-            measurement:definition.type,
-            atoms:definition.atoms.map(a=>(a.role===undefined?'context':'res'+(a.role+1))+'.'+a.atom).join(';'),
-            value:Number.isFinite(value)?Number(value.toFixed(5)):'',
-            unit:definition.type==='distance'?'Å':'degrees',
-            status:!valid?'missing atom':Number.isFinite(value)?'ok':'undefined geometry'
+          definitions.forEach((definition,j)=>{
+            const selected=correspondingAtoms(temporary,row,definition);
+            const valid=selected.every(Boolean);
+            const value=valid?measure(definition.type,selected):NaN;
+            batchResults.push({rowIndex:i,measureIndex:j,
+              PDB_ID:row.pdb,chain1:r1.chain,resi1:r1.resi,icode1:r1.icode||'',
+              chain2:r2.chain,resi2:r2.resi,icode2:r2.icode||'',
+              value:Number.isFinite(value)?Number(value.toFixed(5)):'',
+              status:!valid?'missing atom':Number.isFinite(value)?'ok':'undefined geometry'});
           });
         }
       }catch(err){
         errors.push(safeName(row,i)+': '+err.message);
         if(kind==='measure'){
           const r1=row.residues[0],r2=row.residues[1];
-          batchResults.push({PDB_ID:row.pdb,chain1:r1.chain,resi1:r1.resi,icode1:r1.icode||'',
-            chain2:r2.chain,resi2:r2.resi,icode2:r2.icode||'',measurement:definition.type,
-            atoms:definition.atoms.map(a=>a.atom).join(';'),value:'',unit:definition.type==='distance'?'Å':'degrees',status:err.message});
+          definitions.forEach((definition,j)=>batchResults.push({rowIndex:i,measureIndex:j,
+            PDB_ID:row.pdb,chain1:r1.chain,resi1:r1.resi,icode1:r1.icode||'',
+            chain2:r2.chain,resi2:r2.resi,icode2:r2.icode||'',
+            value:'',status:err.message}));
         }
       }finally{
         if(temporary)viewer.removeModel(temporary);
@@ -1096,19 +1168,20 @@ async function runBatch(kind){
     }else{
       showDistribution();
       document.getElementById('batchCsv').style.display='inline-block';
-      batchMessage('Calculated '+batchResults.filter(r=>r.status==='ok').length+' / '+batch.length+' measurements. Download CSV for individual results and failures.');
+      batchMessage('Calculated '+batchResults.filter(r=>r.status==='ok').length+' / '+batchResults.length+' measurements across '+batch.length+' observations. Download CSV for all values and statuses.');
     }
   }catch(e){batchMessage('Batch failed: '+e.message);}
   finally{
     batchBusy=false;
     document.getElementById('batchClips').disabled=false;
-    document.getElementById('batchMeasure').disabled=!measurementDefinition;
+    document.getElementById('batchMeasure').disabled=!savedMeasurements.length;
     viewer.render();
   }
 }
 document.getElementById('batchClips').onclick=()=>runBatch('clips');
 document.getElementById('batchMeasure').onclick=()=>runBatch('measure');
 document.getElementById('batchCsv').onclick=()=>downloadBlob(new Blob([measurementCsv()],{type:'text/csv'}),'basepair_measurements.csv');
+renderMeasurementList();
 
 document.getElementById('share').onclick=async()=>{
   const origin=document.referrer||window.location.href;
