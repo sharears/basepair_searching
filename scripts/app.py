@@ -583,7 +583,7 @@ def render_basepair_3d(pdb_id, chain1, resi1, icode1, chain2, resi2,
             item["molecule"] = clean(row.get(f"molecule_cleaned_res{i}")) or clean(row.get(f"rna_identity_res{i}"))
     payload = {"pdb": clean(pdb_id).upper(), "residues": residues, "bonds": bonds, "batch": batch_rows or []}
     viewer_html = molecular_viewer_html(payload)
-    st.components.v1.html(viewer_html, height=900, scrolling=False)
+    st.components.v1.html(viewer_html, height=1160, scrolling=True)
 
 
 def molecular_viewer_html(payload):
@@ -609,49 +609,71 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
 #labelChoices{position:absolute;z-index:30;top:100%;left:0;min-width:175px;padding:10px;background:#282828;border:1px solid #667085;border-radius:7px;box-shadow:0 8px 20px #0007}
 #labelChoices label{display:flex;white-space:nowrap;margin:7px 0;font-size:14px}
 #labelChoices input{accent-color:#4e9fff}
+.control-group{border:1px solid #3d4654;border-radius:9px;margin:9px 0;padding:9px 12px;background:#20242b}
+.group-heading{font-size:17px;font-weight:700;color:#f8fafc;padding:3px 2px 5px}
+.group-heading span{font-size:13px;font-weight:400;color:#cbd5e1;margin-left:8px}
+.control-group .toolbar{padding:6px 2px;gap:10px}
+#measurementPanel{margin-top:10px}
+
 </style></head><body>
-<div class="toolbar">
-<label>Show <select id="context"><option value="pair">Base pair only</option>
-<option value="atoms">Nearby atoms</option><option value="residues">Nearby residues</option></select></label>
-<label id="radiusLabel" style="display:none">Within <input type="number" id="radius" min="0.5" max="50" step="0.5" value="5" style="width:65px"> Å</label>
-<label>Residue labels</label><details id="labelMenu"><summary>Choose fields ▾</summary>
-<div id="labelChoices">
-<label><input type="checkbox" value="chain"> Chain ID</label>
-<label><input type="checkbox" value="base"> Residue ID</label>
-<label><input type="checkbox" value="resi"> Residue index</label>
-<label><input type="checkbox" value="rna_type"> RNA type</label>
-<label><input type="checkbox" value="molecule"> Molecule</label>
-</div></details>
-<label>Export <select id="exportFormat"><option value="pdb">PDB (.pdb)</option>
-<option value="cif">mmCIF (.cif)</option></select></label>
-<button id="export">Download structure</button>
-<label><input type="checkbox" id="hb" checked> H bonds</label>
-<label><input type="checkbox" id="labels"> Distance labels</label>
-<label>Pick <select id="mode"><option value="select">Select atom</option>
-<option value="distance">Distance (2 atoms)</option>
-<option value="angle">Angle (3 atoms)</option><option value="dihedral">Dihedral (4 atoms)</option></select></label>
-<label>Style <select id="style"><option value="stick">Sticks</option>
-<option value="ball">Ball and stick</option><option value="sphere">Spheres</option></select></label>
-<label>Residue color <input type="color" id="color" value="#21a36c"></label>
-<label>Bond color <input type="color" id="bondColor" value="#e41a1c"></label>
-<button id="reset">Reset picks</button><button id="png">Save PNG</button>
-<button id="share">Copy share link</button>
+<div class="control-group">
+  <div class="group-heading">1. Visualization <span>Choose what to display</span></div>
+  <div class="toolbar">
+    <label>Show <select id="context"><option value="pair">Base pair only</option>
+    <option value="atoms">Nearby atoms</option><option value="residues">Nearby residues</option></select></label>
+    <label id="radiusLabel" style="display:none">Within <input type="number" id="radius" min="0.5" max="50" step="0.5" value="5" style="width:65px"> Å</label>
+    <label>Residue labels</label><details id="labelMenu"><summary>Choose fields ▾</summary>
+      <div id="labelChoices">
+        <label><input type="checkbox" value="chain"> Chain ID</label>
+        <label><input type="checkbox" value="base"> Residue ID</label>
+        <label><input type="checkbox" value="resi"> Residue index</label>
+        <label><input type="checkbox" value="rna_type"> RNA type</label>
+        <label><input type="checkbox" value="molecule"> Molecule</label>
+      </div></details>
+    <label><input type="checkbox" id="hb" checked> H bonds</label>
+    <label><input type="checkbox" id="labels"> Distance labels</label>
+    <label>Style <select id="style"><option value="stick">Sticks</option>
+    <option value="ball">Ball and stick</option><option value="sphere">Spheres</option></select></label>
+    <label>Residue color <input type="color" id="color" value="#21a36c"></label>
+    <label>Bond color <input type="color" id="bondColor" value="#e41a1c"></label>
+  </div>
+</div>
+<div class="control-group">
+  <div class="group-heading">2. Measurements <span>Click atoms in the viewer to measure</span></div>
+  <div class="toolbar">
+    <label>Pick <select id="mode"><option value="select">Select atom</option>
+    <option value="distance">Distance (2 atoms)</option>
+    <option value="angle">Angle (3 atoms)</option><option value="dihedral">Dihedral (4 atoms)</option></select></label>
+    <button id="reset">Reset picks</button>
+    <button id="saveMeasure" disabled>Add current measurement</button>
+    <button id="clearMeasures">Clear saved measurements</button>
+  </div>
 </div>
 <div id="viewer"></div><div id="status">Loading molecular structure…</div>
-<div id="batchPanel" style="padding:10px 5px;border-top:1px solid #555">
-  <strong>Batch tools — <span id="batchCount">0</span> displayed matches</strong>
+<div class="control-group" id="measurementPanel">
+  <div class="group-heading">Saved measurements <span>Rename or remove measurements before batch analysis</span></div>
+  <div id="measurementList" style="padding:6px;color:#fff;font-size:15px">No measurements saved.</div>
+</div>
+<div class="control-group" id="batchPanel">
+  <div class="group-heading">3. Export &amp; batch analysis <span><span id="batchCount">0</span> displayed matches</span></div>
+  <div class="toolbar">
+    <label>Structure format <select id="exportFormat"><option value="pdb">PDB (.pdb)</option>
+    <option value="cif">mmCIF (.cif)</option></select></label>
+    <button id="export">Download visible structure</button>
+    <button id="png">Save PNG</button>
+    <button id="share">Copy share link</button>
+  </div>
   <div class="toolbar">
     <label>Batch format <select id="batchFormat"><option value="cif">mmCIF</option><option value="pdb">PDB</option></select></label>
     <button id="batchClips">Download clipped structures (ZIP)</button>
     <button id="batchMeasure" disabled>Calculate saved measurements for all</button>
     <button id="batchCsv" style="display:none">Download measurement CSV</button>
   </div>
-  <div style="padding:6px 0"><button id="saveMeasure" disabled>Add current measurement</button>
-<button id="clearMeasures">Clear saved measurements</button>
-<button id="exportMeasures">Export measurement list</button>
-<label style="color:white">Import list <input type="file" id="importMeasures" accept=".json,application/json" style="max-width:200px"></label></div>
-<div id="measurementList" style="padding:6px;color:#fff;font-size:15px">No measurements saved.</div>
-<div id="batchProgress" role="status" style="color:#e2e8f0;font-size:13px"></div>
+  <div class="toolbar">
+    <button id="exportMeasures">Export measurement list</button>
+    <label>Import measurement list <input type="file" id="importMeasures" accept=".json,application/json" style="max-width:200px"></label>
+  </div>
+  <div id="batchProgress" role="status" style="color:#e2e8f0;font-size:13px"></div>
   <div id="batchChart" style="font-size:13px"></div>
 </div>
 <script>
