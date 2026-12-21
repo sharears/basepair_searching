@@ -1241,6 +1241,42 @@ st.markdown(
 )
 
 
+
+# Visible quick-start guide on the home page; no extra navigation required.
+st.markdown("### How to use RNA Base Pair Explorer")
+st.markdown(
+    """
+    **1. Search for base pairs.** Click **Load database** if prompted. Choose a
+    nucleotide pair (such as G–U) or **All**. In **Natural language**, describe
+    hydrogen bonds or interacting RNA molecules—for example,
+    *find base pairs between tRNA and mRNA*. You can also enter hydrogen bonds
+    directly in **Manual list** mode. Click **Search**.
+
+    **2. Narrow your results.** Open **Filter results** to refine matches by
+    molecule identity, organism, experimental method, resolution, or other
+    available fields. The results table shows up to 1,000 matching observations.
+
+    **3. Explore a structure.** Click a row in the results table to open its
+    interactive 3D view. Choose **Base pair only**, **Nearby atoms**, or
+    **Nearby residues**, and set the distance cutoff in ångströms (Å).
+    Use **Residue labels** to show residue and molecule information.
+
+    **4. Measure and compare.** Select **Distance**, **Angle**, or **Dihedral**
+    in the viewer, then click 2, 3, or 4 atoms, respectively. Click
+    **Add current measurement** to save it. Repeat as needed, then select
+    **Calculate saved measurements for all** to analyze the displayed matches.
+
+    **5. Download your results.** Export the visible clipped structure as PDB
+    or mmCIF, download clipped structures for the displayed matches as a ZIP,
+    or download the batch measurements as CSV. You can also export a measurement
+    list as JSON to reuse later.
+
+    *Tip: Batch operations use the displayed matches and can take longer for
+    large structures. Start with a small result set when trying them out.*
+    """
+)
+
+
 # Open a shared base-pair view without repeating the original search.
 shared_view = st.query_params.get("bp_view")
 if shared_view:
