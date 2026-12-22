@@ -618,11 +618,12 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
 </style></head><body>
 <div class="control-group">
   <div class="group-heading">1. Visualization <span>Choose what to display</span></div>
+  <div class="toolbar"><button id="resetViewer" type="button" title="Restore default display, colors, labels, clipping and camera view. Search results and saved measurements stay unchanged.">Reset Viewer</button></div>
   <div class="toolbar">
-    <label>Show <select id="context"><option value="pair">Base pair only</option>
+    <label>Show <select id="context" title="Base pair only shows the two selected residues; Nearby atoms includes individual atoms within the cutoff; Nearby residues includes entire residues with at least one atom inside the cutoff."><option value="pair">Base pair only</option>
     <option value="atoms">Nearby atoms</option><option value="residues">Nearby residues</option></select></label>
-    <label id="radiusLabel" style="display:none">Within <input type="number" id="radius" min="0.5" max="50" step="0.5" value="5" style="width:65px"> Å</label>
-    <label>Residue labels</label><details id="labelMenu"><summary>Choose fields ▾</summary>
+    <label id="radiusLabel" style="display:none">Within <input type="number" id="radius" title="Maximum atom-to-atom distance from either base-pair residue, in angstroms." min="0.5" max="50" step="0.5" value="5" style="width:65px"> Å</label>
+    <label>Residue labels</label><details id="labelMenu" title="Choose which residue identifiers and molecule annotations appear in the 3D view."><summary>Choose fields ▾</summary>
       <div id="labelChoices">
         <label><input type="checkbox" value="chain"> Chain ID</label>
         <label><input type="checkbox" value="base"> Residue ID</label>
@@ -630,23 +631,23 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
         <label><input type="checkbox" value="rna_type"> RNA type</label>
         <label><input type="checkbox" value="molecule"> Molecule</label>
       </div></details>
-    <label><input type="checkbox" id="hb" checked> H bonds</label>
-    <label><input type="checkbox" id="labels"> Distance labels</label>
-    <label>Style <select id="style"><option value="stick">Sticks</option>
+    <label><input type="checkbox" id="hb" title="Show or hide the recorded hydrogen bonds." checked> H bonds</label>
+    <label><input type="checkbox" id="labels" title="Show measured hydrogen-bond distances in angstroms."> Distance labels</label>
+    <label>Style <select id="style" title="Choose sticks, ball-and-stick, or spheres for the selected base pair."><option value="stick">Sticks</option>
     <option value="ball">Ball and stick</option><option value="sphere">Spheres</option></select></label>
-    <label>Residue color <input type="color" id="color" value="#21a36c"></label>
-    <label>Bond color <input type="color" id="bondColor" value="#e41a1c"></label>
+    <label>Residue color <input type="color" id="color" title="Color of the first selected base-pair residue." value="#21a36c"></label>
+    <label>Bond color <input type="color" id="bondColor" title="Default color used for hydrogen-bond annotations." value="#e41a1c"></label>
   </div>
 </div>
 <div class="control-group">
   <div class="group-heading">2. Measurements <span>Click atoms in the viewer to measure</span></div>
   <div class="toolbar">
-    <label>Pick <select id="mode"><option value="select">Select atom</option>
+    <label>Pick <select id="mode" title="Select an atom or choose 2, 3, or 4 atoms to measure a distance, angle, or dihedral."><option value="select">Select atom</option>
     <option value="distance">Distance (2 atoms)</option>
     <option value="angle">Angle (3 atoms)</option><option value="dihedral">Dihedral (4 atoms)</option></select></label>
-    <button id="reset">Reset picks</button>
-    <button id="saveMeasure" disabled>Add current measurement</button>
-    <button id="clearMeasures">Clear saved measurements</button>
+    <button id="reset" title="Clear current atom picks, not saved measurements.">Reset picks</button>
+    <button id="saveMeasure" title="Save the current measurement for batch analysis." disabled>Add current measurement</button>
+    <button id="clearMeasures" title="Remove all saved measurement definitions.">Clear saved measurements</button>
   </div>
 </div>
 <div id="viewer"></div><div id="status">Loading molecular structure…</div>
@@ -659,14 +660,14 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
   <div class="toolbar">
     <label>Structure format <select id="exportFormat"><option value="pdb">PDB (.pdb)</option>
     <option value="cif">mmCIF (.cif)</option></select></label>
-    <button id="export">Download visible structure</button>
+    <button id="export" title="Download the atoms currently visible in the viewer.">Download visible structure</button>
     <button id="png">Save PNG</button>
-    <button id="share">Copy share link</button>
+    <button id="share" title="Copy a link preserving the current visualization settings.">Copy share link</button>
   </div>
   <div class="toolbar">
     <label>Batch format <select id="batchFormat"><option value="cif">mmCIF</option><option value="pdb">PDB</option></select></label>
-    <button id="batchClips">Download clipped structures (ZIP)</button>
-    <button id="batchMeasure" disabled>Calculate saved measurements for all</button>
+    <button id="batchClips" title="Download a ZIP containing the selected neighborhood for every displayed match.">Download clipped structures (ZIP)</button>
+    <button id="batchMeasure" title="Apply all saved measurements to every displayed match." disabled>Calculate saved measurements for all</button>
     <button id="batchCsv" style="display:none">Download measurement CSV</button>
   </div>
   <div class="toolbar">
@@ -699,6 +700,23 @@ if(data.settings){
   if(Number.isFinite(Number(data.settings.radius)))
     document.getElementById('radius').value=Math.min(50,Math.max(0.5,Number(data.settings.radius)));
 }
+function resetViewer(){
+  const defaults={context:'pair',radius:5,style:'stick',color:'#21a36c',bondColor:'#e41a1c',hb:true,labels:false};
+  for(const [id,value] of Object.entries(defaults)){
+    const el=document.getElementById(id);
+    if(el.type==='checkbox')el.checked=value;else el.value=value;
+  }
+  document.querySelectorAll('#labelChoices input').forEach(el=>el.checked=false);
+  document.getElementById('labelMenu').open=false;
+  document.getElementById('mode').value='select';
+  picked=[];measurementDefinition=null;
+  document.getElementById('saveMeasure').disabled=true;
+  for(const x of annotations)viewer.removeShape(x);
+  annotations=[];
+  if(model){styleModel();viewer.zoomTo({or:data.residues.map(sel)});viewer.render();}
+  status.textContent='Viewer defaults restored. Search results and saved measurements preserved.';
+}
+document.getElementById('resetViewer').addEventListener('click',resetViewer);
 function sel(r){const o={chain:r.chain,resi:r.resi};if(r.icode)o.icode=r.icode;return o;}
 function atoms(r){return model.selectedAtoms(sel(r));}
 function atomFor(r,name){return atoms(r).find(a=>a.atom===name);}
