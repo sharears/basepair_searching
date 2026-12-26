@@ -1542,24 +1542,24 @@ with st.container(border=True, key="search_criteria_panel"):
             key="input_mode"
         )
 
-        if input_mode == "Natural language":
-            hbond_description = st.text_area(
-                "Describe hydrogen bonds, RNA molecule identities, or other conditions",
-                placeholder=(
-                    "Example: find all base pairs between tRNA and mRNA; "
-                    "or standard Watson–Crick G-C hydrogen bonds"
-                ),
-                key="hbond_description",
-                height=120
-            )
-            manual_hbonds_input = ""
-        else:
-            manual_hbonds_input = st.text_input(
-                "Hydrogen bonds (comma-separated)",
-                placeholder="e.g. G.O6-C.N4, G.N1-C.N3, G.N2-C.O2",
-                key="hbonds_input"
-            )
-            hbond_description = ""
+    if input_mode == "Natural language":
+        hbond_description = st.text_area(
+            "Describe hydrogen bonds, RNA molecule identities, or other conditions",
+            placeholder=(
+                "Example: find all base pairs between tRNA and mRNA; "
+                "or standard Watson–Crick G-C hydrogen bonds"
+            ),
+            key="hbond_description",
+            height=160
+        )
+        manual_hbonds_input = ""
+    else:
+        manual_hbonds_input = st.text_input(
+            "Hydrogen bonds (comma-separated)",
+            placeholder="e.g. G.O6-C.N4, G.N1-C.N3, G.N2-C.O2",
+            key="hbonds_input"
+        )
+        hbond_description = ""
 
     search_clicked = st.button("🔍 Search", key="search_button")
 
