@@ -408,7 +408,7 @@ def filtered_relation(bp, hbonds, active_filters=()):
         WITH matched AS (
             SELECT * FROM read_parquet('{BP_FILE}') WHERE {base_where}
         ), enriched AS (
-            SELECT matched.*, {select_meta}, {", ".join(bond_columns)}
+            SELECT matched.*, {select_meta}{(", " + ", ".join(bond_columns)) if bond_columns else ""}
             FROM matched
             LEFT JOIN ({META_SQL}) m1
                 ON matched.PDB_ID=m1.resolved_pdb_id AND matched.chain_ID_res1=m1.chain_id
@@ -1282,10 +1282,10 @@ st.markdown(
 
 
 
-# Visible quick-start guide on the home page; no extra navigation required.
-st.markdown("### How to use RNA Base Pair Explorer")
-st.markdown(
-    """
+# Quick-start guide is collapsed by default; retain existing instructions.
+with st.expander("How to use", expanded=False):
+    st.markdown(
+        """
     **1. Search for base pairs.** Click **Load database** if prompted. Choose a
     nucleotide pair (such as G–U) or **All**. In **Natural language**, describe
     hydrogen bonds or interacting RNA molecules—for example,
@@ -1313,8 +1313,8 @@ st.markdown(
 
     *Tip: Batch operations use the displayed matches and can take longer for
     large structures. Start with a small result set when trying them out.*
-    """
-)
+        """
+    )
 
 
 # Open a shared base-pair view without repeating the original search.
@@ -1520,7 +1520,13 @@ if st.button("Search"):
 
     if input_mode == "Natural language":
         if not hbond_description.strip():
-            st.session_state.search_error = "Describe hydrogen bonds or biological/structural search conditions."
+            # Blank description adds no conditions; "All" searches every pair type.
+            st.session_state.search_summary = search_summary(bp, [], {})
+            with st.spinner("Searching base-pair database..."):
+                try:
+                    st.session_state.results, st.session_state.result_count = search_pairs(bp, [])
+                except Exception as exc:
+                    st.session_state.search_error = str(exc)
         else:
             with st.spinner("Interpreting search conditions..."):
                 parsed = parse_hbond_description_with_llm(bp, hbond_description)
