@@ -127,6 +127,22 @@ st.markdown(
         min-height: 2.75rem !important;
         padding: 0.35rem 0.85rem !important;
     }
+    /* A gently tinted search panel and compact action buttons. */
+    .st-key-search_criteria_panel {
+        background-color: color-mix(in srgb, currentColor 4%, transparent);
+        border-radius: 0.75rem;
+    }
+    .st-key-home_actions [data-testid="stButton"] button,
+    .st-key-home_actions [data-testid="stExpander"] summary,
+    .st-key-search_button [data-testid="stButton"] button {
+        background-color: color-mix(in srgb, #2DD4BF 8%, transparent) !important;
+        border: 1px solid #527F80 !important;
+    }
+    .st-key-home_actions [data-testid="stButton"] button:hover,
+    .st-key-home_actions [data-testid="stExpander"] summary:hover,
+    .st-key-search_button [data-testid="stButton"] button:hover {
+        border-color: #2DD4BF !important;
+    }
     </style>
     """,
     unsafe_allow_html=True
@@ -1337,7 +1353,7 @@ st.markdown(
     <div style="
         font-family: Arial, sans-serif;
         font-size: 36px;
-        color: orange;
+        color: #2DD4BF;
         text-align: center;
         margin-top: 12px;
     ">
@@ -1488,13 +1504,13 @@ except Exception as exc:
 st.markdown(
     f"""
     <div style="
-        background-color: #e6f4ea;
-        border-left: 6px solid #2e7d32;
+        background-color: #173838;
+        border-left: 6px solid #2DD4BF;
         padding: 14px 18px;
         border-radius: 6px;
         font-family: Arial, sans-serif;
         font-size: 22px;
-        color: #1b5e20;
+        color: #C7F7EF;
         margin-top: 10px;
         margin-bottom: 10px;
     ">
