@@ -60,20 +60,73 @@ st.markdown(
         font-family: Arial, sans-serif !important;
         line-height: 1.4 !important;
     }
-    /* Enlarge the three search labels by 50%, without resizing their controls. */
-    :is(.st-key-bp_select, .st-key-input_mode, .st-key-hbond_description) [data-testid="stWidgetLabel"],
-    :is(.st-key-bp_select, .st-key-input_mode, .st-key-hbond_description) [data-testid="stWidgetLabel"] * {
-        font-size: 36px !important;
-        line-height: 1.25 !important;
+    /* Keep search field labels at the original 24px; enlarge values/options instead. */
+    .st-key-bp_select [data-baseweb="select"] [role="combobox"],
+    .st-key-bp_select [data-baseweb="select"] [role="combobox"] *,
+    .st-key-bp_select [data-baseweb="select"] [data-testid="stMarkdownContainer"] * {
+        font-size: 33px !important;
+    }
+    .st-key-input_mode [data-testid="stRadio"] label,
+    .st-key-input_mode [data-testid="stRadio"] label *,
+    .st-key-input_mode [role="radiogroup"] label,
+    .st-key-input_mode [role="radiogroup"] label * {
+        font-size: 24px !important;
+    }
+    .st-key-hbond_description textarea,
+    .st-key-hbond_description textarea::placeholder {
+        font-size: 24px !important;
+        line-height: 1.45 !important;
     }
 
-    /* Make the compact top-row button and expander labels match the search labels. */
+    /* Compact, left-justified pair of actions with no artificial column spacing. */
+    .st-key-home_actions [data-testid="stHorizontalBlock"] {
+        justify-content: flex-start !important;
+        gap: 0 !important;
+    }
+    .st-key-home_actions [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        min-width: 0 !important;
+    }
+    .st-key-home_actions [data-testid="stButton"] button {
+        width: auto !important;
+        min-height: 2.75rem !important;
+        padding: 0.35rem 0.85rem !important;
+    }
+    .st-key-home_actions [data-testid="stExpander"] {
+        width: fit-content !important;
+        min-width: 0 !important;
+    }
+    .st-key-home_actions [data-testid="stExpander"] details[open] {
+        width: min(480px, 90vw) !important;
+    }
+    .st-key-home_actions [data-testid="stExpander"] summary {
+        width: max-content !important;
+        min-height: 2.75rem !important;
+        padding: 0.35rem 0.85rem !important;
+        border-radius: 0.5rem !important;
+        border: 1px solid rgba(128, 128, 128, 0.45) !important;
+        align-items: center !important;
+    }
+    .st-key-home_actions [data-testid="stExpander"] details {
+        border: none !important;
+    }
+
+    /* All three action labels share the same 50%-larger text size and compact design. */
     .st-key-home_actions [data-testid="stButton"] button,
     .st-key-home_actions [data-testid="stButton"] button *,
     .st-key-home_actions [data-testid="stExpander"] summary,
-    .st-key-home_actions [data-testid="stExpander"] summary * {
-        font-size: 36px !important;
+    .st-key-home_actions [data-testid="stExpander"] summary *,
+    .st-key-search_button [data-testid="stButton"] button,
+    .st-key-search_button [data-testid="stButton"] button * {
+        font-size: 24px !important;
         line-height: 1.25 !important;
+        font-weight: 600 !important;
+    }
+    .st-key-search_button [data-testid="stButton"] button {
+        width: auto !important;
+        min-height: 2.75rem !important;
+        padding: 0.35rem 0.85rem !important;
     }
     </style>
     """,
@@ -1367,7 +1420,7 @@ def ensure_download(file_id, path):
 
 # Compact side-by-side homepage actions.
 with st.container(key="home_actions"):
-    load_col, guide_col, unused_space = st.columns([1.2, 1.2, 2.6], gap="small")
+    load_col, guide_col = st.columns([1, 1], gap=None)
     with load_col:
         load_database_clicked = st.button("Load database", key="load_database_button")
     with guide_col:
@@ -1525,7 +1578,7 @@ with col2:
 # ==================================================
 # Run search
 # ==================================================
-if st.button("Search"):
+if st.button("Search", key="search_button"):
     st.session_state.search_error = None
     st.session_state.search_bp = bp
     st.session_state.query_criteria = {}
