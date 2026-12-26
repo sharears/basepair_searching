@@ -60,10 +60,10 @@ st.markdown(
         font-family: Arial, sans-serif !important;
         line-height: 1.4 !important;
     }
-    /* Keep search field labels at the original 24px; enlarge values/options instead. */
-    .st-key-bp_select [data-baseweb="select"] [role="combobox"],
-    .st-key-bp_select [data-baseweb="select"] [role="combobox"] *,
-    .st-key-bp_select [data-baseweb="select"] [data-testid="stMarkdownContainer"] * {
+    /* Only the CLOSED selectbox's visible selected value (including "All").
+       Open dropdown options are portaled outside this select element and unchanged. */
+    .st-key-bp_select [data-baseweb="select"] > div,
+    .st-key-bp_select [data-baseweb="select"] > div *:not(svg):not(path) {
         font-size: 33px !important;
     }
     .st-key-input_mode [data-testid="stRadio"] label,
@@ -81,7 +81,7 @@ st.markdown(
     /* Compact, left-justified pair of actions with no artificial column spacing. */
     .st-key-home_actions [data-testid="stHorizontalBlock"] {
         justify-content: flex-start !important;
-        gap: 0 !important;
+        gap: 8px !important;
     }
     .st-key-home_actions [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
         flex: 0 0 auto !important;
@@ -1521,64 +1521,54 @@ st.markdown(
 
 
 # ==================================================
-# User inputs
+# User inputs — a single, clearly defined search criteria panel.
 # ==================================================
-st.markdown(
-    """
-    <div style="
-        font-family: Arial, sans-serif;
-        font-size: 30px;
-        font-weight: 700;
-        color: white;
-        margin-bottom: 12px;
-    ">
-        Search criteria
-    </div>
-    """,
-    unsafe_allow_html=True
-)
+with st.container(border=True, key="search_criteria_panel"):
+    st.markdown("### 🔍 Search criteria")
 
-col1, col2 = st.columns([1, 2])
+    col1, col2 = st.columns([1, 2])
 
-with col1:
-    bp = st.selectbox(
-        "Select base pair",
-        bp_options,
-        key="bp_select"
-    )
-
-with col2:
-    input_mode = st.radio(
-        "Hydrogen-bond input mode",
-        ["Natural language", "Manual list"],
-        horizontal=True,
-        key="input_mode"
-    )
-
-    if input_mode == "Natural language":
-        hbond_description = st.text_area(
-            "Describe hydrogen bonds, RNA molecule identities, or other conditions",
-            placeholder=(
-                "Example: find all base pairs between tRNA and mRNA; "
-                "or standard Watson–Crick G-C hydrogen bonds"
-            ),
-            key="hbond_description",
-            height=120
+    with col1:
+        bp = st.selectbox(
+            "Select base pair",
+            bp_options,
+            key="bp_select"
         )
-        manual_hbonds_input = ""
-    else:
-        manual_hbonds_input = st.text_input(
-            "Hydrogen bonds (comma-separated)",
-            placeholder="e.g. G.O6-C.N4, G.N1-C.N3, G.N2-C.O2",
-            key="hbonds_input"
+
+    with col2:
+        input_mode = st.radio(
+            "Hydrogen-bond input mode",
+            ["Natural language", "Manual list"],
+            horizontal=True,
+            key="input_mode"
         )
-        hbond_description = ""
+
+        if input_mode == "Natural language":
+            hbond_description = st.text_area(
+                "Describe hydrogen bonds, RNA molecule identities, or other conditions",
+                placeholder=(
+                    "Example: find all base pairs between tRNA and mRNA; "
+                    "or standard Watson–Crick G-C hydrogen bonds"
+                ),
+                key="hbond_description",
+                height=120
+            )
+            manual_hbonds_input = ""
+        else:
+            manual_hbonds_input = st.text_input(
+                "Hydrogen bonds (comma-separated)",
+                placeholder="e.g. G.O6-C.N4, G.N1-C.N3, G.N2-C.O2",
+                key="hbonds_input"
+            )
+            hbond_description = ""
+
+    search_clicked = st.button("🔍 Search", key="search_button")
 
 
 # ==================================================
 # Run search
 # ==================================================
-if st.button("Search", key="search_button"):
+if search_clicked:
     st.session_state.search_error = None
     st.session_state.search_bp = bp
     st.session_state.query_criteria = {}
