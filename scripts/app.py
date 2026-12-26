@@ -60,11 +60,17 @@ st.markdown(
         font-family: Arial, sans-serif !important;
         line-height: 1.4 !important;
     }
-    /* Only the CLOSED selectbox's visible selected value (including "All").
-       Open dropdown options are portaled outside this select element and unchanged. */
-    .st-key-bp_select [data-baseweb="select"] > div,
-    .st-key-bp_select [data-baseweb="select"] > div *:not(svg):not(path) {
-        font-size: 33px !important;
+    /* Selected value in the CLOSED base-pair selectbox only: target the first
+       column of the search panel as well as the widget's Streamlit key class.
+       This covers BaseWeb's selected-value text and its input element.
+       The expanded menu is rendered in a separate portal, so its options
+       keep their current font size. */
+    .st-key-search_criteria_panel [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child [data-testid="stSelectbox"] [data-baseweb="select"],
+    .st-key-search_criteria_panel [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child [data-testid="stSelectbox"] [data-baseweb="select"] :is(div, span, input),
+    .st-key-bp_select [data-baseweb="select"],
+    .st-key-bp_select [data-baseweb="select"] :is(div, span, input) {
+        font-size: 26px !important;
+        line-height: 1.35 !important;
     }
     .st-key-input_mode [data-testid="stRadio"] label,
     .st-key-input_mode [data-testid="stRadio"] label *,
