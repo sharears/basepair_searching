@@ -60,6 +60,21 @@ st.markdown(
         font-family: Arial, sans-serif !important;
         line-height: 1.4 !important;
     }
+    /* Enlarge the three search labels by 50%, without resizing their controls. */
+    :is(.st-key-bp_select, .st-key-input_mode, .st-key-hbond_description) [data-testid="stWidgetLabel"],
+    :is(.st-key-bp_select, .st-key-input_mode, .st-key-hbond_description) [data-testid="stWidgetLabel"] * {
+        font-size: 36px !important;
+        line-height: 1.25 !important;
+    }
+
+    /* Make the compact top-row button and expander labels match the search labels. */
+    .st-key-home_actions [data-testid="stButton"] button,
+    .st-key-home_actions [data-testid="stButton"] button *,
+    .st-key-home_actions [data-testid="stExpander"] summary,
+    .st-key-home_actions [data-testid="stExpander"] summary * {
+        font-size: 36px !important;
+        line-height: 1.25 !important;
+    }
     </style>
     """,
     unsafe_allow_html=True
@@ -1282,41 +1297,6 @@ st.markdown(
 
 
 
-# Quick-start guide is collapsed by default; retain existing instructions.
-with st.expander("How to use", expanded=False):
-    st.markdown(
-        """
-    **1. Search for base pairs.** Click **Load database** if prompted. Choose a
-    nucleotide pair (such as G–U) or **All**. In **Natural language**, describe
-    hydrogen bonds or interacting RNA molecules—for example,
-    *find base pairs between tRNA and mRNA*. You can also enter hydrogen bonds
-    directly in **Manual list** mode. Click **Search**.
-
-    **2. Narrow your results.** Open **Filter results** to refine matches by
-    molecule identity, organism, experimental method, resolution, or other
-    available fields. The results table shows up to 1,000 matching observations.
-
-    **3. Explore a structure.** Click a row in the results table to open its
-    interactive 3D view. Choose **Base pair only**, **Nearby atoms**, or
-    **Nearby residues**, and set the distance cutoff in ångströms (Å).
-    Use **Residue labels** to show residue and molecule information.
-
-    **4. Measure and compare.** Select **Distance**, **Angle**, or **Dihedral**
-    in the viewer, then click 2, 3, or 4 atoms, respectively. Click
-    **Add current measurement** to save it. Repeat as needed, then select
-    **Calculate saved measurements for all** to analyze the displayed matches.
-
-    **5. Download your results.** Export the visible clipped structure as PDB
-    or mmCIF, download clipped structures for the displayed matches as a ZIP,
-    or download the batch measurements as CSV. You can also export a measurement
-    list as JSON to reuse later.
-
-    *Tip: Batch operations use the displayed matches and can take longer for
-    large structures. Start with a small result set when trying them out.*
-        """
-    )
-
-
 # Open a shared base-pair view without repeating the original search.
 shared_view = st.query_params.get("bp_view")
 if shared_view:
@@ -1385,7 +1365,46 @@ def ensure_download(file_id, path):
     finally:
         Path(temp).unlink(missing_ok=True)
 
-if st.button("Load database"):
+# Compact side-by-side homepage actions.
+with st.container(key="home_actions"):
+    load_col, guide_col, unused_space = st.columns([1.2, 1.2, 2.6], gap="small")
+    with load_col:
+        load_database_clicked = st.button("Load database", key="load_database_button")
+    with guide_col:
+        with st.expander("How to use", expanded=False):
+            st.markdown(
+                """
+            **1. Search for base pairs.** Click **Load database** if prompted. Choose a
+            nucleotide pair (such as G–U) or **All**. In **Natural language**, describe
+            hydrogen bonds or interacting RNA molecules—for example,
+            *find base pairs between tRNA and mRNA*. You can also enter hydrogen bonds
+            directly in **Manual list** mode. Click **Search**.
+        
+            **2. Narrow your results.** Open **Filter results** to refine matches by
+            molecule identity, organism, experimental method, resolution, or other
+            available fields. The results table shows up to 1,000 matching observations.
+        
+            **3. Explore a structure.** Click a row in the results table to open its
+            interactive 3D view. Choose **Base pair only**, **Nearby atoms**, or
+            **Nearby residues**, and set the distance cutoff in ångströms (Å).
+            Use **Residue labels** to show residue and molecule information.
+        
+            **4. Measure and compare.** Select **Distance**, **Angle**, or **Dihedral**
+            in the viewer, then click 2, 3, or 4 atoms, respectively. Click
+            **Add current measurement** to save it. Repeat as needed, then select
+            **Calculate saved measurements for all** to analyze the displayed matches.
+        
+            **5. Download your results.** Export the visible clipped structure as PDB
+            or mmCIF, download clipped structures for the displayed matches as a ZIP,
+            or download the batch measurements as CSV. You can also export a measurement
+            list as JSON to reuse later.
+        
+            *Tip: Batch operations use the displayed matches and can take longer for
+            large structures. Start with a small result set when trying them out.*
+                """
+            )
+
+if load_database_clicked:
     try:
         with st.spinner("Downloading/opening databases..."):
             ensure_download(BP_ID, BP_FILE)
