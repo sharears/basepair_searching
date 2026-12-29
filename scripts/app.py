@@ -15,6 +15,8 @@ from PIL import Image
 import base64
 import py3Dmol
 from groq import Groq
+from database_overview import (cell_predicate, load_overview, selected_cell,
+                               method_chart, heatmap_chart)
 
 # ==================================================
 # LLM CONFIG
@@ -380,7 +382,12 @@ def filtered_relation(bp, hbonds, active_filters=()):
     """Return parameterized SQL and arguments for ALL matching observations."""
     params = []
     terms = []
-    if bp != "All":
+    criteria = st.session_state.get("query_criteria") or {}
+    if criteria.get("overview_pair") and criteria.get("overview_lw"):
+        predicate, values = cell_predicate(criteria["overview_pair"], criteria["overview_lw"])
+        terms.append(predicate)
+        params.extend(values)
+    elif bp != "All":
         terms.append("base_pair IN (?, ?)")
         params.extend([bp, "-".join(bp.split("-")[::-1])])
     for bond in hbonds:
@@ -426,7 +433,6 @@ def filtered_relation(bp, hbonds, active_filters=()):
             if filt.get("max") is not None:
                 clauses.append(f"{numeric} <= ?")
                 params.append(float(filt["max"]))
-    criteria = st.session_state.get("query_criteria") or {}
     if criteria.get("chain_relation"):
         op = "<>" if criteria["chain_relation"] == "different" else "="
         clauses.append(f"chain_ID_res1 {op} chain_ID_res2")
@@ -1419,6 +1425,8 @@ if "filter_serial" not in st.session_state:
     st.session_state.filter_serial = 0
 if "search_error" not in st.session_state:
     st.session_state.search_error = None
+if "overview_epoch" not in st.session_state:
+    st.session_state.overview_epoch = 0
 
 def ensure_download(file_id, path):
     if Path(path).is_file() and Path(path).stat().st_size > 0:
@@ -1448,6 +1456,9 @@ with st.container(key="home_actions"):
             *find base pairs between tRNA and mRNA*. You can also enter hydrogen bonds
             directly in **Manual list** mode. Click **Search**.
         
+            You can also click a cell in the **Database overview** heatmap to find
+            the observations for that ordered nucleotide pair and LW family.
+
             **2. Narrow your results.** Open **Filter results** to refine matches by
             molecule identity, organism, experimental method, resolution, or other
             available fields. The results table shows up to 1,000 matching observations.
@@ -1489,14 +1500,31 @@ if not st.session_state.data_loaded:
 # ==================================================
 # STEP 5 — Safe zone
 # ==================================================
-db = database()
+def dataset_signature(path):
+    info = Path(path).stat()
+    return (info.st_size, info.st_mtime_ns)
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def database_basics(bp_file, signature):
+    with duckdb.connect() as db:
+        counts = db.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT PDB_ID) FROM read_parquet(?)", [bp_file]
+        ).fetchone()
+        options = ["All"] + [r[0] for r in db.execute(
+            "SELECT DISTINCT base_pair FROM read_parquet(?) ORDER BY base_pair", [bp_file]
+        ).fetchall()]
+    return counts[0], counts[1], options
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def cached_overview(bp_file, meta_file, bp_signature, meta_signature):
+    return load_overview(bp_file, meta_file)
+
+
 try:
-    bp_count, pdb_count = db.execute(
-        f"SELECT COUNT(*), COUNT(DISTINCT PDB_ID) FROM read_parquet('{BP_FILE}')"
-    ).fetchone()
-    bp_options = ["All"] + [r[0] for r in db.execute(
-        f"SELECT DISTINCT base_pair FROM read_parquet('{BP_FILE}') ORDER BY base_pair"
-    ).fetchall()]
+    bp_signature = dataset_signature(BP_FILE)
+    bp_count, pdb_count, bp_options = database_basics(BP_FILE, bp_signature)
 except Exception as exc:
     st.error(f"Unable to query database: {exc}")
     st.stop()
@@ -1520,6 +1548,35 @@ st.markdown(
     """,
     unsafe_allow_html=True
 )
+
+# Database-wide summary is independent of the current query and filters.
+overview_cell = None
+with st.expander("Database overview", expanded=True):
+    try:
+        with st.spinner("Summarizing database..."):
+            methods, heatmap = cached_overview(BP_FILE, META_FILE, bp_signature,
+                                               dataset_signature(META_FILE))
+        st.markdown("#### Experimental method distribution")
+        st.altair_chart(method_chart(methods), width="stretch")
+        st.caption("Each unique PDB structure is counted once. EM includes entries reported "
+                   "as electron microscopy; structures with different recorded methods are grouped as Multiple methods.")
+
+        st.markdown("#### Base-pair distribution by Leontis–Westhof family")
+        st.caption("Click a cell to search its ordered nucleotide combination and LW family. "
+                   "Hover over any cell for the exact count. This starts a new search, independent of the form below.")
+        event = st.altair_chart(
+            heatmap_chart(heatmap), width="stretch",
+            key=f"database_heatmap_{st.session_state.overview_epoch}",
+            on_select="rerun", selection_mode="heatmap_cell",
+        )
+        overview_cell = selected_cell(event)
+        covered = int(heatmap["observations"].sum())
+        st.caption(f"{covered:,} observations of ordered A/C/G/U pairs are included. "
+                   f"{bp_count - covered:,} observations involving other residue identities are outside this grid. "
+                   "Reversed mixed-edge symbols (e.g., cHW and cWH) share a family; "
+                   "LW values outside the 12 families are Unidentified.")
+    except Exception as exc:
+        st.warning(f"Database overview unavailable: {exc}")
 
 st.markdown(
     """
@@ -1583,7 +1640,7 @@ with st.container(border=True, key="search_criteria_panel"):
 # ==================================================
 # Run search
 # ==================================================
-if search_clicked:
+if search_clicked or overview_cell is not None:
     st.session_state.search_error = None
     st.session_state.search_bp = bp
     st.session_state.query_criteria = {}
@@ -1595,7 +1652,21 @@ if search_clicked:
     st.session_state.results = None
     st.session_state.result_count = 0
 
-    if input_mode == "Natural language":
+    if overview_cell is not None:
+        pair, family = overview_cell
+        st.session_state.search_bp = pair
+        st.session_state.query_criteria = {"overview_pair": pair, "overview_lw": family}
+        st.session_state.search_summary = f"Base pair (ordered): {pair} | LW family: {family}"
+        with st.spinner("Searching selected heatmap cell..."):
+            try:
+                st.session_state.results, st.session_state.result_count = search_pairs(pair, [])
+            except Exception as exc:
+                st.session_state.search_error = str(exc)
+        # A fresh chart key clears its read-only selection state, allowing
+        # the same cell to be selected again after a subsequent manual search.
+        st.session_state.overview_epoch += 1
+        st.rerun()
+    elif input_mode == "Natural language":
         if not hbond_description.strip():
             # Blank description adds no conditions; "All" searches every pair type.
             st.session_state.search_summary = search_summary(bp, [], {})
