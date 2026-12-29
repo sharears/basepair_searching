@@ -130,20 +130,20 @@ def load_overview(bp_file, meta_file):
     return methods, heatmap
 
 
-def method_chart(data):
+def method_chart(data, label_color="#F1F5F9"):
     max_count = max(int(data.structures.max()), 1)
     chart = alt.Chart(data).encode(
         y=alt.Y("method:N", sort=list(METHODS), title=None,
-                axis=alt.Axis(labelLimit=260)),
+                axis=alt.Axis(labelLimit=300, labelOverlap=False, labelFontSize=13)),
         x=alt.X("structures:Q", title="Unique PDB structures",
                 scale=alt.Scale(domain=[0, max_count * 1.20]),
-                axis=alt.Axis(format=",d")),
+                axis=alt.Axis(format=",d", tickCount=6, labelFontSize=12)),
         tooltip=[alt.Tooltip("method:N", title="Experimental method"),
                  alt.Tooltip("structures:Q", title="Unique structures", format=",d")],
     )
-    return (chart.mark_bar(color="#2DD4BF", cornerRadiusEnd=4, size=20)
-            + chart.mark_text(align="left", dx=7, fontSize=13)
-            .encode(text=alt.Text("structures:Q", format=",d"))).properties(height=195)
+    return (chart.mark_bar(color="#2DD4BF", cornerRadiusEnd=4, size=18)
+            + chart.mark_text(align="left", dx=7, fontSize=13, color=label_color)
+            .encode(text=alt.Text("structures:Q", format=",d"))).properties(height=270)
 
 
 def heatmap_chart(data):
@@ -157,13 +157,15 @@ def heatmap_chart(data):
                 x=alt.X("pair:N", sort=list(PAIRS), title="Ordered nucleotide combination",
                         axis=alt.Axis(labelAngle=0, labelOverlap=False, labelFontSize=12)),
                 y=alt.Y("family:N", sort=list(FAMILIES), title="Leontis–Westhof family",
-                        axis=alt.Axis(labelFontSize=12)),
+                        axis=alt.Axis(labelFontSize=13, labelOverlap=False)),
                 color=alt.Color("observations:Q", title="Observations",
                                 scale=alt.Scale(type="symlog", constant=1, domain=[0, maximum],
                                                 range=["#26384a", "#2c7592", "#2DD4BF", "#EBF5B0"]),
-                                legend=alt.Legend(values=ticks, format="~s", orient="bottom",
+                                legend=alt.Legend(values=ticks, orient="bottom",
+                                                  gradientLength=400, labelOverlap=False,
+                                                  labelExpr="datum.value >= 1000000 ? format(datum.value/1000000, '.0f') + 'M' : datum.value >= 1000 ? format(datum.value/1000, '.0f') + 'k' : format(datum.value, '.0f')",
                                                   title="Observations (log-like scale)")),
                 tooltip=[alt.Tooltip("pair:N", title="Ordered base pair"),
                          alt.Tooltip("family:N", title="LW family"),
                          alt.Tooltip("observations:Q", title="Observations", format=",d")],
-            ).add_params(selection).properties(height=390))
+            ).add_params(selection).properties(height=510))
