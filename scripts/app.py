@@ -145,6 +145,40 @@ st.markdown(
     .st-key-search_button [data-testid="stButton"] button:hover {
         border-color: #2DD4BF !important;
     }
+    /* Overview-only typography; leave the two chart headings unchanged. */
+    .st-key-database_overview [data-testid="stExpander"] summary [data-testid="stMarkdownContainer"] p,
+    .st-key-database_overview [data-testid="stExpander"] summary p {
+        font-size: 1.75rem !important;
+        font-weight: 600 !important;
+        line-height: 1.3 !important;
+    }
+    .st-key-database_overview [data-testid="stCaptionContainer"],
+    .st-key-database_overview [data-testid="stCaptionContainer"] * {
+        font-size: 26px !important;
+        line-height: 1.45 !important;
+    }
+    .st-key-overview_selection_message [data-testid="stAlert"] p {
+        font-size: 21px !important;
+        line-height: 1.45 !important;
+    }
+    .st-key-database_overview [data-testid="stToggle"] label p {
+        font-size: 24px !important;
+    }
+    #vg-tooltip-element,
+    #vg-tooltip-element td {
+        font-size: 22px !important;
+        line-height: 1.4 !important;
+    }
+    .st-key-overview_heatmap_scroll {
+        overflow-x: auto !important;
+    }
+    .st-key-overview_heatmap_scroll [data-testid="stVegaLiteChart"] {
+        min-width: 1080px;
+    }
+    .st-key-overview_heatmap_scroll svg .mark-text,
+    .st-key-overview_heatmap_scroll svg .mark-text * {
+        pointer-events: none !important;
+    }
     </style>
     """,
     unsafe_allow_html=True
@@ -1551,30 +1585,33 @@ st.markdown(
 
 # Database-wide summary is independent of the current query and filters.
 overview_cell = None
-with st.expander("Database overview", expanded=True):
+with st.container(key="database_overview"), st.expander("Database overview", expanded=True):
     try:
         with st.spinner("Summarizing database..."):
             methods, heatmap = cached_overview(BP_FILE, META_FILE, bp_signature,
                                                dataset_signature(META_FILE))
         st.markdown("#### Experimental method distribution")
         label_color = "#26384a" if getattr(getattr(st.context, "theme", None), "type", None) == "light" else "#F1F5F9"
-        st.altair_chart(method_chart(methods, label_color), width="stretch", height=270)
+        st.altair_chart(method_chart(methods, label_color), width="stretch", height=430)
         st.caption("Each unique PDB structure is counted once. EM includes entries reported "
                    "as electron microscopy; structures with different recorded methods are grouped as Multiple methods.")
 
         st.markdown("#### Base-pair distribution by Leontis–Westhof family")
         st.caption("Click a cell to search its ordered nucleotide combination and LW family. "
                    "Hover over any cell for the exact count. This starts a new search, independent of the form below.")
-        event = st.altair_chart(
-            heatmap_chart(heatmap), width="stretch", height=510,
-            key=f"database_heatmap_{st.session_state.overview_epoch}",
-            on_select="rerun", selection_mode="heatmap_cell",
-        )
+        show_counts = st.toggle("Show heatmap cell counts", value=False, key="overview_show_counts")
+        with st.container(key="overview_heatmap_scroll"):
+            event = st.altair_chart(
+                heatmap_chart(heatmap, show_counts), width="stretch", height=650,
+                key=f"database_heatmap_{st.session_state.overview_epoch}_{int(show_counts)}",
+                on_select="rerun", selection_mode="heatmap_cell",
+            )
         overview_cell = selected_cell(event)
         applied = st.session_state.get("query_criteria") or {}
         if applied.get("overview_pair") and applied.get("overview_lw"):
-            st.info(f"Selected {applied['overview_pair']} / {applied['overview_lw']}. "
-                    "Matching results are displayed below Search criteria.")
+            with st.container(key="overview_selection_message"):
+                st.info(f"Selected {applied['overview_pair']} / {applied['overview_lw']}. "
+                        "Matching results are displayed below Search criteria.")
         covered = int(heatmap["observations"].sum())
         st.caption(f"{covered:,} observations of ordered A/C/G/U pairs are included. "
                    f"{bp_count - covered:,} observations involving other residue identities are outside this grid. "
