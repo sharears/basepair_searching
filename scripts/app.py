@@ -1557,7 +1557,8 @@ with st.expander("Database overview", expanded=True):
             methods, heatmap = cached_overview(BP_FILE, META_FILE, bp_signature,
                                                dataset_signature(META_FILE))
         st.markdown("#### Experimental method distribution")
-        st.altair_chart(method_chart(methods), width="stretch")
+        label_color = "#26384a" if getattr(getattr(st.context, "theme", None), "type", None) == "light" else "#F1F5F9"
+        st.altair_chart(method_chart(methods, label_color), width="stretch", height=270)
         st.caption("Each unique PDB structure is counted once. EM includes entries reported "
                    "as electron microscopy; structures with different recorded methods are grouped as Multiple methods.")
 
@@ -1565,11 +1566,15 @@ with st.expander("Database overview", expanded=True):
         st.caption("Click a cell to search its ordered nucleotide combination and LW family. "
                    "Hover over any cell for the exact count. This starts a new search, independent of the form below.")
         event = st.altair_chart(
-            heatmap_chart(heatmap), width="stretch",
+            heatmap_chart(heatmap), width="stretch", height=510,
             key=f"database_heatmap_{st.session_state.overview_epoch}",
             on_select="rerun", selection_mode="heatmap_cell",
         )
         overview_cell = selected_cell(event)
+        applied = st.session_state.get("query_criteria") or {}
+        if applied.get("overview_pair") and applied.get("overview_lw"):
+            st.info(f"Selected {applied['overview_pair']} / {applied['overview_lw']}. "
+                    "Matching results are displayed below Search criteria.")
         covered = int(heatmap["observations"].sum())
         st.caption(f"{covered:,} observations of ordered A/C/G/U pairs are included. "
                    f"{bp_count - covered:,} observations involving other residue identities are outside this grid. "
