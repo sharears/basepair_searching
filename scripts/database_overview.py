@@ -134,38 +134,54 @@ def method_chart(data, label_color="#F1F5F9"):
     max_count = max(int(data.structures.max()), 1)
     chart = alt.Chart(data).encode(
         y=alt.Y("method:N", sort=list(METHODS), title=None,
-                axis=alt.Axis(labelLimit=300, labelOverlap=False, labelFontSize=13)),
+                axis=alt.Axis(labelLimit=420, labelOverlap=False, labelFontSize=24,
+                              labelLineHeight=25,
+                              labelExpr="datum.label === 'Electron microscopy (EM / cryo-EM)' ? ['Electron microscopy', '(EM / cryo-EM)'] : datum.label")),
         x=alt.X("structures:Q", title="Unique PDB structures",
                 scale=alt.Scale(domain=[0, max_count * 1.20]),
-                axis=alt.Axis(format=",d", tickCount=6, labelFontSize=12)),
+                axis=alt.Axis(format=",d", tickCount=5, labelFontSize=22, titleFontSize=24)),
         tooltip=[alt.Tooltip("method:N", title="Experimental method"),
                  alt.Tooltip("structures:Q", title="Unique structures", format=",d")],
     )
-    return (chart.mark_bar(color="#2DD4BF", cornerRadiusEnd=4, size=18)
-            + chart.mark_text(align="left", dx=7, fontSize=13, color=label_color)
-            .encode(text=alt.Text("structures:Q", format=",d"))).properties(height=270)
+    return (chart.mark_bar(color="#2DD4BF", cornerRadiusEnd=4, size=26)
+            + chart.mark_text(align="left", dx=9, fontSize=24, color=label_color)
+            .encode(text=alt.Text("structures:Q", format=",d"))).properties(height=430)
 
 
-def heatmap_chart(data):
+def heatmap_chart(data, show_counts=False):
     selection = alt.selection_point(name="heatmap_cell", fields=["pair", "family"],
                                     on="click", toggle=False, empty=False)
     maximum = max(int(data.observations.max()), 1)
     ticks = [0] + [10**i for i in range(len(str(maximum))) if 10**i <= maximum]
-    return (alt.Chart(data)
+    rect = (alt.Chart(data)
             .mark_rect(stroke="#101923", strokeWidth=0.8, cornerRadius=2, cursor="pointer")
             .encode(
                 x=alt.X("pair:N", sort=list(PAIRS), title="Ordered nucleotide combination",
-                        axis=alt.Axis(labelAngle=0, labelOverlap=False, labelFontSize=12)),
+                        axis=alt.Axis(labelAngle=0, labelOverlap=False, labelFontSize=20, titleFontSize=24)),
                 y=alt.Y("family:N", sort=list(FAMILIES), title="Leontis–Westhof family",
-                        axis=alt.Axis(labelFontSize=13, labelOverlap=False)),
+                        axis=alt.Axis(labelFontSize=22, labelOverlap=False, titleFontSize=24, labelLimit=240)),
                 color=alt.Color("observations:Q", title="Observations",
                                 scale=alt.Scale(type="symlog", constant=1, domain=[0, maximum],
                                                 range=["#26384a", "#2c7592", "#2DD4BF", "#EBF5B0"]),
                                 legend=alt.Legend(values=ticks, orient="bottom",
-                                                  gradientLength=400, labelOverlap=False,
+                                                  gradientLength=600, labelOverlap=False, labelFontSize=20, titleFontSize=23,
                                                   labelExpr="datum.value >= 1000000 ? format(datum.value/1000000, '.0f') + 'M' : datum.value >= 1000 ? format(datum.value/1000, '.0f') + 'k' : format(datum.value, '.0f')",
                                                   title="Observations (log-like scale)")),
                 tooltip=[alt.Tooltip("pair:N", title="Ordered base pair"),
                          alt.Tooltip("family:N", title="LW family"),
                          alt.Tooltip("observations:Q", title="Observations", format=",d")],
-            ).add_params(selection).properties(height=510))
+            ))
+    # A single point-selection parameter controls both number display modes.
+    # The SVG labels are pointer-transparent in app.py so clicks on the text
+    # reach the same underlying rect as clicks on its colored background.
+    if not show_counts:
+        return rect.add_params(selection).properties(height=650)
+    numbers = (alt.Chart(data)
+               .mark_text(fontWeight="bold", aria=False,
+                          fontSize=alt.ExprRef(expr="datum.observations >= 1000000 ? 11 : datum.observations >= 100000 ? 12 : datum.observations >= 10000 ? 13 : 16"))
+               .encode(x=alt.X("pair:N", sort=list(PAIRS)),
+                       y=alt.Y("family:N", sort=list(FAMILIES)),
+                       text=alt.Text("observations:Q", format=",d"),
+                       color=alt.condition("datum.observations >= 1000",
+                                           alt.value("#101923"), alt.value("#F1F5F9"))))
+    return (rect + numbers).add_params(selection).properties(height=650)
