@@ -78,6 +78,19 @@ class DatabaseOverviewTests(unittest.TestCase):
         self.assertEqual(spec["encoding"]["x"]["sort"], list(PAIRS))
         self.assertEqual(spec["encoding"]["y"]["sort"], list(FAMILIES))
 
+    def test_count_labels_preserve_cell_selection(self):
+        _, cells = load_overview(self.bp_file, self.meta_file)
+        plain = heatmap_chart(cells).to_dict()
+        self.assertNotIn("layer", plain)
+        labeled = heatmap_chart(cells, show_counts=True).to_dict()
+        self.assertEqual(labeled["params"][0]["name"], "heatmap_cell")
+        self.assertEqual(labeled["params"][0]["select"]["fields"], ["pair", "family"])
+        self.assertEqual(labeled["layer"][0]["mark"]["type"], "rect")
+        self.assertEqual(labeled["layer"][1]["mark"]["type"], "text")
+        self.assertEqual(labeled["layer"][1]["encoding"]["text"]["field"], "observations")
+        self.assertEqual(labeled["layer"][1]["encoding"]["text"]["format"], ",d")
+        self.assertFalse(labeled["layer"][1]["mark"]["aria"])
+
     def test_selection_payload(self):
         self.assertEqual(selected_cell({"selection": {"heatmap_cell": {
             "pair": ["A-U"], "family": ["cWH"]}}}), ("A-U", "cWH"))
