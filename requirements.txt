@@ -8,3 +8,4 @@ groq
 duckdb
 matplotlib
 scipy
+vl-convert-python
