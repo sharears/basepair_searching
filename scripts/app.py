@@ -170,6 +170,9 @@ st.markdown(
     .st-key-database_overview [role="combobox"] * {
         font-size: 18px !important;
     }
+    .st-key-database_overview [data-testid="stCaptionContainer"] a {
+        color: #5eead4 !important;
+    }
     .st-key-overview_summary [data-testid="stCaptionContainer"],
     .st-key-overview_summary [data-testid="stCaptionContainer"] * {
         font-size: 21px !important;
@@ -1707,8 +1710,9 @@ with st.container(key="database_overview"), st.expander("Database overview", exp
                    "as electron microscopy; structures with different recorded methods are grouped as Multiple methods.")
 
         st.markdown("#### Base-pair distribution by Leontis–Westhof family")
-        st.caption("Click a cell to search its ordered nucleotide combination and LW family. "
-                   "Hover over any cell for the exact count. This starts a new search, independent of the form below.")
+        st.caption("Click or tap a cell to search its ordered nucleotide combination and LW family. "
+                   "Hover over a cell or turn on cell counts to see exact numbers. "
+                   "This starts a new search, independent of the form below.")
         st.caption(f"Geometry classification: [Leontis & Westhof (2001), original paper]({LW_REFERENCE}).")
         view_col, theme_col = st.columns(2)
         with view_col:
