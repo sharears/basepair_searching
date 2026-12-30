@@ -8,7 +8,8 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from database_overview import (PAIRS, FAMILIES, cell_predicate, load_overview, selected_cell,
-                               method_chart, heatmap_chart)
+                               method_chart, heatmap_chart, heatmap_table, heatmap_png,
+                               PALETTES, DEFAULT_PALETTE, count_label_color)
 
 
 class DatabaseOverviewTests(unittest.TestCase):
@@ -90,6 +91,37 @@ class DatabaseOverviewTests(unittest.TestCase):
         self.assertEqual(labeled["layer"][1]["encoding"]["text"]["field"], "observations")
         self.assertEqual(labeled["layer"][1]["encoding"]["text"]["format"], ",d")
         self.assertFalse(labeled["layer"][1]["mark"]["aria"])
+
+    def test_table_preserves_every_cell(self):
+        _, cells = load_overview(self.bp_file, self.meta_file)
+        matrix = heatmap_table(cells)
+        self.assertEqual(matrix.shape, (13, 16))
+        self.assertEqual(tuple(matrix.columns), PAIRS)
+        self.assertEqual(tuple(matrix.index), FAMILIES)
+        self.assertEqual(int(matrix.to_numpy().sum()), int(cells.observations.sum()))
+        for cell in cells.itertuples():
+            self.assertEqual(matrix.loc[cell.family, cell.pair], cell.observations)
+
+    def test_palettes_and_full_legend(self):
+        _, cells = load_overview(self.bp_file, self.meta_file)
+        for name, colors in PALETTES.items():
+            for show_counts in (False, True):
+                spec = heatmap_chart(cells, show_counts, name).to_dict()
+                encoding = (spec["layer"][0] if show_counts else spec)["encoding"]
+                self.assertEqual(encoding["color"]["scale"]["range"], list(colors))
+                self.assertEqual(encoding["color"]["scale"]["type"], "symlog")
+                self.assertEqual(encoding["color"]["legend"]["title"], "Observations (log-like scale)")
+                self.assertGreaterEqual(encoding["color"]["legend"]["titleLimit"], 500)
+                self.assertEqual(spec["params"][0]["select"]["fields"], ["pair", "family"])
+            self.assertEqual(count_label_color(0, 10000, colors), "#FFFFFF")
+            self.assertEqual(count_label_color(10000, 10000, colors), "#000000")
+
+    def test_png_export_matches_selected_chart(self):
+        _, cells = load_overview(self.bp_file, self.meta_file)
+        for show_counts, palette in ((False, DEFAULT_PALETTE), (True, "Inferno")):
+            result = heatmap_png(cells, show_counts, palette)
+            self.assertTrue(result.startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertGreater(len(result), 1000)
 
     def test_selection_payload(self):
         self.assertEqual(selected_cell({"selection": {"heatmap_cell": {
