@@ -1,5 +1,6 @@
 """Database-wide counts and charts, shared with the exact heatmap search."""
 from itertools import product
+from math import log1p
 
 import altair as alt
 import duckdb
@@ -10,6 +11,18 @@ PAIRS = tuple(f"{a}-{b}" for a, b in product(BASES, repeat=2))
 EDGES = ("WW", "WH", "WS", "HH", "HS", "SS")
 FAMILIES = tuple(f"{orientation}{edges}" for edges in EDGES
                  for orientation in ("c", "t")) + ("Unidentified",)
+# Explicit sequential palettes keep the same count scale across every theme.
+PALETTES = {
+    "Original (teal)": ("#26384a", "#2c7592", "#2DD4BF", "#EBF5B0"),
+    "Viridis": ("#440154", "#31688e", "#35b779", "#fde725"),
+    "Cividis": ("#00204c", "#575d6d", "#a29d73", "#fee838"),
+    "Inferno": ("#000004", "#781c6d", "#ed6925", "#fcffa4"),
+    "Blue": ("#14213d", "#235d9f", "#66b6e6", "#ecf8ff"),
+    "Purple": ("#24113d", "#733b9d", "#c98de2", "#f9e8fc"),
+}
+DEFAULT_PALETTE = next(iter(PALETTES))
+LW_REFERENCE = "https://doi.org/10.1017/S1355838201002515"
+
 METHODS = ("X-ray crystallography", "Electron microscopy (EM / cryo-EM)",
            "NMR", "Multiple methods", "Other methods", "Unidentified")
 
@@ -130,41 +143,68 @@ def load_overview(bp_file, meta_file):
     return methods, heatmap
 
 
+def heatmap_table(data):
+    """The exact same ordered 13-by-16 matrix, including zero cells."""
+    table = data.pivot(index="family", columns="pair", values="observations")
+    table = table.reindex(index=FAMILIES, columns=PAIRS).fillna(0).astype("int64")
+    table.index.name = "Leontis–Westhof family"
+    table.columns.name = None
+    return table
+
+
+def count_label_color(value, maximum, colors):
+    """Choose readable text against the palette's RGB-interpolated cell color."""
+    pos = log1p(max(0, value)) / log1p(max(1, maximum)) * (len(colors) - 1)
+    i = min(int(pos), len(colors) - 2)
+    frac = max(0, min(1, pos - i))
+    rgb = [((1-frac)*int(colors[i][j:j+2], 16)
+            + frac*int(colors[i+1][j:j+2], 16))/255 for j in (1, 3, 5)]
+    linear = [v/12.92 if v <= 0.04045 else ((v+0.055)/1.055)**2.4 for v in rgb]
+    luminance = sum(v*w for v, w in zip(linear, (0.2126, 0.7152, 0.0722)))
+    return "#000000" if luminance >= 0.179 else "#FFFFFF"
+
+
 def method_chart(data, label_color="#F1F5F9"):
     max_count = max(int(data.structures.max()), 1)
     chart = alt.Chart(data).encode(
         y=alt.Y("method:N", sort=list(METHODS), title=None,
-                axis=alt.Axis(labelLimit=420, labelOverlap=False, labelFontSize=24,
-                              labelLineHeight=25,
+                axis=alt.Axis(labelLimit=420, labelOverlap=False, labelFontSize=18,
+                              labelLineHeight=20,
                               labelExpr="datum.label === 'Electron microscopy (EM / cryo-EM)' ? ['Electron microscopy', '(EM / cryo-EM)'] : datum.label")),
         x=alt.X("structures:Q", title="Unique PDB structures",
-                scale=alt.Scale(domain=[0, max_count * 1.20]),
-                axis=alt.Axis(format=",d", tickCount=5, labelFontSize=22, titleFontSize=24)),
+                scale=alt.Scale(domain=[0, max_count * 1.27]),
+                axis=alt.Axis(format=",d", tickCount=5, labelFontSize=17, titleFontSize=19)),
         tooltip=[alt.Tooltip("method:N", title="Experimental method"),
                  alt.Tooltip("structures:Q", title="Unique structures", format=",d")],
     )
-    return (chart.mark_bar(color="#2DD4BF", cornerRadiusEnd=4, size=26)
-            + chart.mark_text(align="left", dx=9, fontSize=24, color=label_color)
-            .encode(text=alt.Text("structures:Q", format=",d"))).properties(height=430)
+    return (chart.mark_bar(color="#2DD4BF", cornerRadiusEnd=4, size=23)
+            + chart.mark_text(align="left", dx=7, fontSize=18, color=label_color)
+            .encode(text=alt.Text("structures:Q", format=",d"))).properties(height=340)
 
 
-def heatmap_chart(data, show_counts=False):
+def heatmap_chart(data, show_counts=False, palette=DEFAULT_PALETTE):
+    colors = PALETTES[palette]
+    maximum = max(int(data.observations.max()), 1)
+    if show_counts:
+        data = data.assign(label_color=[
+            count_label_color(int(n), maximum, colors) for n in data.observations
+        ])
     selection = alt.selection_point(name="heatmap_cell", fields=["pair", "family"],
                                     on="click", toggle=False, empty=False)
-    maximum = max(int(data.observations.max()), 1)
     ticks = [0] + [10**i for i in range(len(str(maximum))) if 10**i <= maximum]
     rect = (alt.Chart(data)
             .mark_rect(stroke="#101923", strokeWidth=0.8, cornerRadius=2, cursor="pointer")
             .encode(
                 x=alt.X("pair:N", sort=list(PAIRS), title="Ordered nucleotide combination",
-                        axis=alt.Axis(labelAngle=0, labelOverlap=False, labelFontSize=20, titleFontSize=24)),
+                        axis=alt.Axis(labelAngle=0, labelOverlap=False, labelFontSize=17, titleFontSize=19)),
                 y=alt.Y("family:N", sort=list(FAMILIES), title="Leontis–Westhof family",
-                        axis=alt.Axis(labelFontSize=22, labelOverlap=False, titleFontSize=24, labelLimit=240)),
+                        axis=alt.Axis(labelFontSize=18, labelOverlap=False, titleFontSize=19, labelLimit=240)),
                 color=alt.Color("observations:Q", title="Observations",
                                 scale=alt.Scale(type="symlog", constant=1, domain=[0, maximum],
-                                                range=["#26384a", "#2c7592", "#2DD4BF", "#EBF5B0"]),
+                                                range=list(colors), interpolate="rgb"),
                                 legend=alt.Legend(values=ticks, orient="bottom",
-                                                  gradientLength=600, labelOverlap=False, labelFontSize=20, titleFontSize=23,
+                                                  gradientLength=580, labelOverlap=False, labelFontSize=16, titleFontSize=18,
+                                                  titleLimit=1000,
                                                   labelExpr="datum.value >= 1000000 ? format(datum.value/1000000, '.0f') + 'M' : datum.value >= 1000 ? format(datum.value/1000, '.0f') + 'k' : format(datum.value, '.0f')",
                                                   title="Observations (log-like scale)")),
                 tooltip=[alt.Tooltip("pair:N", title="Ordered base pair"),
@@ -175,13 +215,25 @@ def heatmap_chart(data, show_counts=False):
     # The SVG labels are pointer-transparent in app.py so clicks on the text
     # reach the same underlying rect as clicks on its colored background.
     if not show_counts:
-        return rect.add_params(selection).properties(height=650)
+        return rect.add_params(selection).properties(height=560)
     numbers = (alt.Chart(data)
                .mark_text(fontWeight="bold", aria=False,
                           fontSize=alt.ExprRef(expr="datum.observations >= 1000000 ? 11 : datum.observations >= 100000 ? 12 : datum.observations >= 10000 ? 13 : 16"))
                .encode(x=alt.X("pair:N", sort=list(PAIRS)),
                        y=alt.Y("family:N", sort=list(FAMILIES)),
                        text=alt.Text("observations:Q", format=",d"),
-                       color=alt.condition("datum.observations >= 1000",
-                                           alt.value("#101923"), alt.value("#F1F5F9"))))
-    return (rect + numbers).add_params(selection).properties(height=650)
+                       color=alt.Color("label_color:N", scale=None, legend=None)))
+    return (rect + numbers).resolve_scale(color="independent").add_params(selection).properties(height=560)
+
+
+def heatmap_png(data, show_counts=False, palette=DEFAULT_PALETTE):
+    """Generate a standalone, high-resolution PNG of the current heatmap."""
+    import vl_convert as vlc
+    chart = (heatmap_chart(data, show_counts, palette)
+             .properties(width=1024, height=560)
+             .configure(background="#101923", font="sans-serif")
+             .configure_axis(labelColor="#F1F5F9", titleColor="#F1F5F9",
+                             domainColor="#64748b", tickColor="#64748b")
+             .configure_legend(labelColor="#F1F5F9", titleColor="#F1F5F9")
+             .configure_view(stroke=None))
+    return vlc.vegalite_to_png(chart.to_dict(), scale=2)
