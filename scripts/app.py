@@ -16,7 +16,8 @@ import base64
 import py3Dmol
 from groq import Groq
 from database_overview import (cell_predicate, load_overview, selected_cell,
-                               method_chart, heatmap_chart)
+                               method_chart, heatmap_chart, heatmap_table, heatmap_png,
+                               PALETTES, DEFAULT_PALETTE, LW_REFERENCE)
 
 # ==================================================
 # LLM CONFIG
@@ -154,26 +155,114 @@ st.markdown(
     }
     .st-key-database_overview [data-testid="stCaptionContainer"],
     .st-key-database_overview [data-testid="stCaptionContainer"] * {
-        font-size: 26px !important;
-        line-height: 1.45 !important;
+        font-size: 19px !important;
+        line-height: 1.5 !important;
     }
     .st-key-overview_selection_message [data-testid="stAlert"] p {
         font-size: 21px !important;
         line-height: 1.45 !important;
     }
-    .st-key-database_overview [data-testid="stToggle"] label p {
-        font-size: 24px !important;
+    .st-key-database_overview [data-testid="stWidgetLabel"] *,
+    .st-key-database_overview [data-testid="stToggle"] label p,
+    .st-key-database_overview [data-testid="stRadio"] label *,
+    .st-key-database_overview [data-testid="stDownloadButton"] button *,
+    .st-key-database_overview [role="combobox"],
+    .st-key-database_overview [role="combobox"] * {
+        font-size: 18px !important;
+    }
+    .st-key-overview_summary [data-testid="stCaptionContainer"],
+    .st-key-overview_summary [data-testid="stCaptionContainer"] * {
+        font-size: 21px !important;
     }
     #vg-tooltip-element,
     #vg-tooltip-element td {
-        font-size: 22px !important;
+        font-size: 17px !important;
         line-height: 1.4 !important;
     }
-    .st-key-overview_heatmap_scroll {
+    .st-key-overview_heatmap_scroll,
+    .st-key-overview_method_scroll {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
         overflow-x: auto !important;
+        overscroll-behavior-x: contain;
     }
+    .st-key-overview_heatmap_scroll [data-testid="stElementContainer"],
     .st-key-overview_heatmap_scroll [data-testid="stVegaLiteChart"] {
         min-width: 1080px;
+    }
+    .st-key-overview_method_scroll [data-testid="stElementContainer"],
+    .st-key-overview_method_scroll [data-testid="stVegaLiteChart"] {
+        min-width: 590px;
+    }
+    .st-key-database_overview [data-testid="stElementToolbar"] {
+        opacity: 1 !important;
+        visibility: visible !important;
+    }
+    .overview-scroll-hint, .overview-method-hint {
+        display: none;
+    }
+    @media (max-width: 1120px) {
+        .overview-scroll-hint {
+            display: block;
+            font-size: 16px;
+            color: #cbd5e1;
+        }
+    }
+    /* Let only wide scientific charts/tables scroll, not the whole page. */
+    @media (max-width: 700px) {
+        .overview-method-hint { display: block; font-size: 16px; color: #cbd5e1; }
+        [data-testid="stMainBlockContainer"] {
+            padding-left: 0.75rem !important;
+            padding-right: 0.75rem !important;
+        }
+        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap !important;
+            gap: 0.65rem !important;
+        }
+        [data-testid="stMainBlockContainer"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+            flex: 1 1 100% !important;
+            min-width: 0 !important;
+            width: 100% !important;
+        }
+        .st-key-home_actions [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+            flex: 0 0 auto !important;
+            width: auto !important;
+        }
+        .st-key-home_actions [data-testid="stExpander"] details[open] {
+            width: min(480px, calc(100vw - 2rem)) !important;
+        }
+        .st-key-home_actions [data-testid="stButton"] button *,
+        .st-key-home_actions [data-testid="stExpander"] summary *,
+        .st-key-search_button [data-testid="stButton"] button * {
+            font-size: 19px !important;
+        }
+        [data-testid="stWidgetLabel"] *,
+        .st-key-input_mode [data-testid="stRadio"] label *,
+        .st-key-hbond_description textarea,
+        .st-key-hbond_description textarea::placeholder {
+            font-size: 18px !important;
+        }
+        div[role="listbox"] *, div[role="combobox"] {
+            font-size: 18px !important;
+        }
+        [data-testid="stRadio"] [role="radiogroup"] {
+            flex-wrap: wrap !important;
+        }
+        .st-key-database_overview [data-testid="stCaptionContainer"] *,
+        .st-key-overview_summary [data-testid="stCaptionContainer"] * {
+            font-size: 17px !important;
+        }
+        .st-key-overview_selection_message [data-testid="stAlert"] p {
+            font-size: 18px !important;
+        }
+        .st-key-database_overview [data-testid="stExpander"] summary p,
+        .st-key-search_criteria_panel h3 {
+            font-size: 24px !important;
+        }
+        [data-testid="stMarkdownContainer"] {
+            overflow-wrap: anywhere;
+        }
     }
     .st-key-overview_heatmap_scroll svg .mark-text,
     .st-key-overview_heatmap_scroll svg .mark-text * {
@@ -737,6 +826,20 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
 .group-heading span{font-size:13px;font-weight:400;color:#cbd5e1;margin-left:8px}
 .control-group .toolbar{padding:6px 2px;gap:10px}
 #measurementPanel{margin-top:10px}
+*{box-sizing:border-box}
+@media(max-width:700px){
+  .control-group{padding:8px}
+  .toolbar{gap:8px}
+  .toolbar > *, #measurementList input, #measurementList button{max-width:100%}
+  .toolbar button,.toolbar select,.toolbar input:not([type=checkbox]):not([type=color]){min-height:42px}
+  #labelChoices{max-width:calc(100vw - 28px)}
+  #viewer{height: min(510px, max(300px, 66vh))}
+  #measurementList,#batchChart{overflow-x:auto;overflow-wrap:anywhere}
+  .group-heading span{display:inline-block;margin-left:0}
+}
+@media(max-width:480px){
+  .toolbar label{flex-wrap:wrap}
+}
 
 </style></head><body>
 <div class="control-group">
@@ -1431,7 +1534,7 @@ if shared_view:
             bond["atoms"] = [str(atom)[:8] for atom in bond["atoms"]]
         shared["bonds"] = bonds
         st.subheader("Shared RNA base-pair visualization")
-        st.components.v1.html(molecular_viewer_html(shared), height=690, scrolling=False)
+        st.components.v1.html(molecular_viewer_html(shared), height=900, scrolling=True)
         st.stop()
     except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
         st.warning(f"Invalid shared visualization: {exc}")
@@ -1556,6 +1659,11 @@ def cached_overview(bp_file, meta_file, bp_signature, meta_signature):
     return load_overview(bp_file, meta_file)
 
 
+@st.cache_data(show_spinner=False, max_entries=12)
+def cached_heatmap_png(data, show_counts, palette):
+    return heatmap_png(data, show_counts, palette)
+
+
 try:
     bp_signature = dataset_signature(BP_FILE)
     bp_count, pdb_count, bp_options = database_basics(BP_FILE, bp_signature)
@@ -1592,31 +1700,67 @@ with st.container(key="database_overview"), st.expander("Database overview", exp
                                                dataset_signature(META_FILE))
         st.markdown("#### Experimental method distribution")
         label_color = "#26384a" if getattr(getattr(st.context, "theme", None), "type", None) == "light" else "#F1F5F9"
-        st.altair_chart(method_chart(methods, label_color), width="stretch", height=430)
+        st.markdown('<div class="overview-method-hint">Swipe or scroll horizontally to see the full chart.</div>', unsafe_allow_html=True)
+        with st.container(key="overview_method_scroll"):
+            st.altair_chart(method_chart(methods, label_color), width="stretch", height=340)
         st.caption("Each unique PDB structure is counted once. EM includes entries reported "
                    "as electron microscopy; structures with different recorded methods are grouped as Multiple methods.")
 
         st.markdown("#### Base-pair distribution by Leontis–Westhof family")
         st.caption("Click a cell to search its ordered nucleotide combination and LW family. "
                    "Hover over any cell for the exact count. This starts a new search, independent of the form below.")
+        st.caption(f"Geometry classification: [Leontis & Westhof (2001), original paper]({LW_REFERENCE}).")
+        view_col, theme_col = st.columns(2)
+        with view_col:
+            overview_view = st.radio("Display", ["Heatmap", "Table"], horizontal=True,
+                                     key="overview_view")
+        with theme_col:
+            palette = st.selectbox("Heatmap color theme", list(PALETTES),
+                                   index=list(PALETTES).index(DEFAULT_PALETTE),
+                                   key="overview_palette")
         show_counts = st.toggle("Show heatmap cell counts", value=False, key="overview_show_counts")
-        with st.container(key="overview_heatmap_scroll"):
-            event = st.altair_chart(
-                heatmap_chart(heatmap, show_counts), width="stretch", height=650,
-                key=f"database_heatmap_{st.session_state.overview_epoch}_{int(show_counts)}",
-                on_select="rerun", selection_mode="heatmap_cell",
-            )
-        overview_cell = selected_cell(event)
+        matrix = heatmap_table(heatmap)
+        png_col, csv_col = st.columns(2)
+        with png_col:
+            try:
+                st.download_button("Download heatmap (PNG)",
+                                   data=cached_heatmap_png(heatmap, show_counts, palette),
+                                   file_name="rna_base_pair_heatmap.png", mime="image/png",
+                                   key="overview_png", on_click="ignore")
+            except Exception as exc:
+                # Image export should not prevent database searches.
+                st.caption(f"PNG export unavailable: {exc}")
+        with csv_col:
+            st.download_button("Download table (CSV)", data=matrix.to_csv(),
+                               file_name="rna_base_pair_distribution.csv", mime="text/csv",
+                               key="overview_csv", on_click="ignore")
+        st.markdown('<div class="overview-scroll-hint">Swipe or scroll horizontally to see all 16 base-pair columns.</div>',
+                    unsafe_allow_html=True)
+        if overview_view == "Heatmap":
+            with st.container(key="overview_heatmap_scroll"):
+                event = st.altair_chart(
+                    heatmap_chart(heatmap, show_counts, palette), width="stretch", height=560,
+                    key=f"database_heatmap_{st.session_state.overview_epoch}_{int(show_counts)}_{palette}",
+                    on_select="rerun", selection_mode="heatmap_cell",
+                )
+            overview_cell = selected_cell(event)
+        else:
+            st.dataframe(matrix.reset_index(), width="stretch", height=505,
+                         hide_index=True, key="overview_count_table",
+                         column_config={"Leontis–Westhof family": st.column_config.TextColumn(
+                             "Leontis–Westhof family", pinned=True)})
+            st.caption("Switch to Heatmap to select a base-pair family for searching.")
         applied = st.session_state.get("query_criteria") or {}
         if applied.get("overview_pair") and applied.get("overview_lw"):
             with st.container(key="overview_selection_message"):
                 st.info(f"Selected {applied['overview_pair']} / {applied['overview_lw']}. "
                         "Matching results are displayed below Search criteria.")
         covered = int(heatmap["observations"].sum())
-        st.caption(f"{covered:,} observations of ordered A/C/G/U pairs are included. "
-                   f"{bp_count - covered:,} observations involving other residue identities are outside this grid. "
-                   "Reversed mixed-edge symbols (e.g., cHW and cWH) share a family; "
-                   "LW values outside the 12 families are Unidentified.")
+        with st.container(key="overview_summary"):
+            st.caption(f"{covered:,} observations of ordered A/C/G/U pairs are included. "
+                       f"{bp_count - covered:,} observations involving other residue identities are outside this grid. "
+                       "Reversed mixed-edge symbols (e.g., cHW and cWH) share a family; "
+                       "LW values outside the 12 families are Unidentified.")
     except Exception as exc:
         st.warning(f"Database overview unavailable: {exc}")
 
