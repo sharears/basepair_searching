@@ -866,6 +866,7 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
     <option value="ball">Ball and stick</option><option value="sphere">Spheres</option></select></label>
     <label>Residue color <input type="color" id="color" title="Color of the first selected base-pair residue." value="#21a36c"></label>
     <label>Bond color <input type="color" id="bondColor" title="Default color used for hydrogen-bond annotations." value="#e41a1c"></label>
+    <label>Background <select id="viewerBackground" title="Switch the molecular viewer background between white and black."><option value="white">White</option><option value="black">Black</option></select></label>
   </div>
 </div>
 <div class="control-group">
@@ -911,7 +912,9 @@ const data = __DATA__;
 const status = document.getElementById('status');
 const viewer = $3Dmol.createViewer(document.getElementById('viewer'), {backgroundColor:'white'});
 const mode = document.getElementById('mode');
-let model, picked=[], annotations=[], bondAnnotations=[], residueAnnotations=[], visibleAtoms=[];
+let model, picked=[], measurementShapes=[], measurementLabels=[], pickShapes=[];
+let bondAnnotations=[], bondLabels=[], residueAnnotations=[], visibleAtoms=[];
+const measurementColor='#c026d3';
 let measurementDefinition=null,batchResults=[],batchBusy=false;
 let savedMeasurements=[];
 const chainMetadata=new Map();
@@ -920,6 +923,7 @@ if(data.settings){
   document.getElementById('color').value=data.settings.color||initialColors[0];
   document.getElementById('bondColor').value=data.settings.bondColor||'#e41a1c';
   document.getElementById('style').value=data.settings.style||'stick';
+  document.getElementById('viewerBackground').value=data.settings.background==='black'?'black':'white';
   document.getElementById('hb').checked=data.settings.hb!==false;
   document.getElementById('labels').checked=!!data.settings.labels;
   if(Array.isArray(data.settings.resLabels))
@@ -929,8 +933,14 @@ if(data.settings){
   if(Number.isFinite(Number(data.settings.radius)))
     document.getElementById('radius').value=Math.min(50,Math.max(0.5,Number(data.settings.radius)));
 }
+function setViewerBackground(){
+  viewer.setBackgroundColor(document.getElementById('viewerBackground').value);
+  viewer.render();
+}
+setViewerBackground();
+
 function resetViewer(){
-  const defaults={context:'pair',radius:5,style:'stick',color:'#21a36c',bondColor:'#e41a1c',hb:true,labels:false};
+  const defaults={context:'pair',radius:5,style:'stick',color:'#21a36c',bondColor:'#e41a1c',viewerBackground:'white',hb:true,labels:false};
   for(const [id,value] of Object.entries(defaults)){
     const el=document.getElementById(id);
     if(el.type==='checkbox')el.checked=value;else el.value=value;
@@ -938,11 +948,11 @@ function resetViewer(){
   document.querySelectorAll('#labelChoices input').forEach(el=>el.checked=false);
   document.getElementById('labelMenu').open=false;
   document.getElementById('mode').value='select';
-  picked=[];measurementDefinition=null;
+  measurementDefinition=null;
   document.getElementById('saveMeasure').disabled=true;
-  for(const x of annotations)viewer.removeShape(x);
-  annotations=[];
-  if(model){styleModel();viewer.zoomTo({or:data.residues.map(sel)});viewer.render();}
+  clearMeasurements();
+  setViewerBackground();
+  if(model){styleModel();drawBonds();viewer.zoomTo({or:data.residues.map(sel)});viewer.render();}
   status.textContent='Viewer defaults restored. Search results and saved measurements preserved.';
 }
 document.getElementById('resetViewer').addEventListener('click',resetViewer);
@@ -974,13 +984,28 @@ function atomRole(a){
   if(i>=0)return {role:i,atom:a.atom};
   return {chain:a.chain,resi:a.resi,icode:a.icode||'',atom:a.atom};
 }
-function clearAnnotations(){for(const x of annotations)viewer.removeShape(x);annotations=[];
-  picked=[];viewer.removeAllLabels();drawBonds();}
-function drawBonds(){
-  for(const x of bondAnnotations){viewer.removeShape(x);}bondAnnotations=[];
-  // Recreate labels after clearing the viewer's label layer.
-  viewer.removeAllLabels();
-  if(!document.getElementById('hb').checked){viewer.render();return;}
+function clearPickShapes(){
+  for(const x of pickShapes)viewer.removeShape(x);
+  pickShapes=[];picked=[];
+}
+function clearMeasurements(){
+  clearPickShapes();
+  for(const x of measurementShapes)viewer.removeShape(x);
+  for(const x of measurementLabels)viewer.removeLabel(x);
+  measurementShapes=[];measurementLabels=[];
+}
+function drawBonds(report=false){
+  // Each annotation layer owns its shapes AND labels. Never clear all labels:
+  // residue identifiers and manual distance/angle/dihedral labels are independent.
+  for(const x of bondAnnotations)viewer.removeShape(x);
+  for(const x of bondLabels)viewer.removeLabel(x);
+  bondAnnotations=[];bondLabels=[];
+  const showStatus=report||status.textContent.includes(' recorded hydrogen bond(s) drawn.')||
+    status.textContent.startsWith('Recorded hydrogen bonds hidden.');
+  if(!model||!document.getElementById('hb').checked){
+    if(model&&showStatus)status.textContent='Recorded hydrogen bonds hidden. Click atoms to inspect or measure.';
+    viewer.render();return;
+  }
   let drawn=0;
   for(const bond of data.bonds){
     const a=atomFor(data.residues[0],bond.atoms[0]);
@@ -989,6 +1014,7 @@ function drawBonds(){
     // 0.12 Å radius = 40% of the highlighted residue stick radius (0.30 Å).
     // Dashed cylinders are thicker and more visible than WebGL lines.
     const length=dist(a,b), dash=0.20, gap=0.13;
+    if(!Number.isFinite(length)||length<=1e-10)continue;
     const direction={x:(b.x-a.x)/length,y:(b.y-a.y)/length,z:(b.z-a.z)/length};
     for(let t=0;t<length;t+=dash+gap){
       const end=Math.min(t+dash,length);
@@ -1000,12 +1026,12 @@ function drawBonds(){
     }
     if(document.getElementById('labels').checked){
       const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2};
-      viewer.addLabel(dist(a,b).toFixed(2)+' Å',{position:mid,fontSize:11,
-        fontColor:'black',backgroundColor:'white',backgroundOpacity:0.75});
+      bondLabels.push(viewer.addLabel(dist(a,b).toFixed(2)+' Å',{position:mid,fontSize:11,
+        fontColor:'black',backgroundColor:'white',backgroundOpacity:0.75}));
     }
     drawn++;
   }
-  status.textContent=drawn+' recorded hydrogen bond(s) drawn. Click atoms to inspect or measure.';
+  if(showStatus)status.textContent=drawn+' recorded hydrogen bond(s) drawn. Click atoms to inspect or measure.';
   viewer.render();
 }
 function labelFields(){return [...document.querySelectorAll('#labelChoices input:checked')].map(o=>o.value);}
@@ -1124,26 +1150,80 @@ function styleModel(){
   drawResidueLabels();
   viewer.render();
 }
+function measurementCylinder(a,b,radius=0.18){
+  if(dist(a,b)<=1e-10)return;
+  measurementShapes.push(viewer.addCylinder({start:xyz(a),end:xyz(b),
+    radius,color:measurementColor,opacity:1,fromCap:1,toCap:1}));
+}
+function drawAngleArc(a,b,c){
+  // Draw the actual angle at the middle atom, not a screen-space approximation.
+  const u=[a.x-b.x,a.y-b.y,a.z-b.z],v=[c.x-b.x,c.y-b.y,c.z-b.z];
+  const lu=Math.hypot(...u),lv=Math.hypot(...v);
+  if(lu<=1e-10||lv<=1e-10)return xyz(b);
+  const e=u.map(x=>x/lu);
+  const dot=Math.max(-1,Math.min(1,e.reduce((sum,x,i)=>sum+x*v[i]/lv,0)));
+  const theta=Math.acos(dot);
+  let perpendicular=v.map((x,i)=>x/lv-dot*e[i]);
+  let n=Math.hypot(...perpendicular);
+  if(n<=1e-10){
+    // Opposite/parallel vectors need a stable perpendicular for the arc plane.
+    const reference=Math.abs(e[0])<0.8?[1,0,0]:[0,1,0];
+    const projection=e.reduce((sum,x,i)=>sum+x*reference[i],0);
+    perpendicular=reference.map((x,i)=>x-projection*e[i]);
+    n=Math.hypot(...perpendicular);
+  }
+  const f=perpendicular.map(x=>x/n);
+  function point(t,r){
+    const offset=e.map((x,i)=>r*(x*Math.cos(t)+f[i]*Math.sin(t)));
+    return {x:b.x+offset[0],y:b.y+offset[1],z:b.z+offset[2]};
+  }
+  const radius=Math.min(1.1,0.42*Math.min(lu,lv));
+  const steps=Math.max(2,Math.ceil(theta*9));
+  for(let i=0;i<steps;i++)measurementCylinder(point(theta*i/steps,radius),
+    point(theta*(i+1)/steps,radius),0.105);
+  return point(theta/2,radius+0.45);
+}
+function drawMeasurement(type,arr,value){
+  // Real 3D cylinders keep their visible thickness across platforms (WebGL
+  // lines are often restricted to one pixel). Manual measurements are purple
+  // to distinguish them from the existing dashed hydrogen-bond annotations.
+  for(let i=1;i<arr.length;i++)measurementCylinder(arr[i-1],arr[i]);
+  let position;
+  if(type==='angle')position=drawAngleArc(arr[0],arr[1],arr[2]);
+  else{
+    const a=arr[type==='distance'?0:1],b=arr[type==='distance'?1:2];
+    position={x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2};
+  }
+  if(Number.isFinite(value)){
+    const unit=type==='distance'?' Å':'°';
+    measurementLabels.push(viewer.addLabel(value.toFixed(3)+unit,{
+      position,fontSize:19,fontColor:'#ffffff',backgroundColor:'#32123c',
+      backgroundOpacity:0.96,borderColor:measurementColor,borderThickness:2,
+      inFront:true,alignment:'bottomCenter',screenOffset:{x:0,y:-8,z:0}}));
+  }
+}
 function handlePick(atom){
   const label=atom.chain+':'+atom.resi+' '+atom.atom;
   if(mode.value==='select'){
-    picked=[atom];status.textContent='Selected '+label;
-    viewer.addSphere({center:xyz(atom),radius:0.43,color:'#ed3f62',opacity:0.65});
+    clearPickShapes();picked=[atom];status.textContent='Selected '+label;
+    pickShapes.push(viewer.addSphere({center:xyz(atom),radius:0.43,color:'#ed3f62',opacity:0.65}));
     viewer.render();return;
   }
   const type=mode.value,target=type==='dihedral'?4:type==='angle'?3:2;
-  picked.push(atom);status.textContent='Picked '+picked.length+'/'+target+': '+label;
+  picked.push(atom);
+  pickShapes.push(viewer.addSphere({center:xyz(atom),radius:0.43,color:measurementColor,opacity:0.65}));
+  status.textContent='Picked '+picked.length+'/'+target+': '+label;
   if(picked.length===target){
     const value=measure(type,picked);
-    for(let i=1;i<picked.length;i++)
-      annotations.push(viewer.addLine({start:xyz(picked[i-1]),end:xyz(picked[i]),color:'#d32662'}));
+    drawMeasurement(type,picked,value);
     const unit=type==='distance'?' Å':'°';
     status.textContent=type+' ('+picked.map(a=>a.atom).join('–')+'): '+(Number.isFinite(value)?value.toFixed(3)+unit:'undefined geometry');
     measurementDefinition={type,atoms:picked.map(atomRole)};
     document.getElementById('saveMeasure').disabled=false;
     document.getElementById('batchMeasure').disabled=!savedMeasurements.length||!(data.batch||[]).length;
-    picked=[];viewer.render();
+    clearPickShapes();
   }
+  viewer.render();
 }
 async function loadChainMetadata(){
   // RCSB polymer-entity metadata supplies molecule identity for surrounding chains.
@@ -1196,7 +1276,7 @@ async function loadCoordinates(){
           +'Check chain IDs and residue numbering ('+selected.join(', ')+').';
       }else{
         viewer.zoomTo({or:data.residues.map(sel)});
-        drawBonds();
+        drawBonds(true);
       }
       if(data.settings&&Array.isArray(data.settings.view))viewer.setView(data.settings.view);
       viewer.render();
@@ -1206,12 +1286,13 @@ async function loadCoordinates(){
   status.textContent='Unable to load coordinates for '+data.pdb+': '+errors.join('; ');
 }
 loadCoordinates();
-['hb','labels','bondColor'].forEach(id=>document.getElementById(id).addEventListener('change',drawBonds));
+['hb','labels','bondColor'].forEach(id=>document.getElementById(id).addEventListener('change',()=>drawBonds()));
+document.getElementById('viewerBackground').addEventListener('change',setViewerBackground);
 ['style','color','context'].forEach(id=>document.getElementById(id).addEventListener('change',styleModel));
 document.getElementById('radius').addEventListener('change',styleModel);
 document.querySelectorAll('#labelChoices input').forEach(el=>el.addEventListener('change',()=>{drawResidueLabels();viewer.render();}));
-document.getElementById('reset').onclick=()=>{measurementDefinition=null;document.getElementById('saveMeasure').disabled=true;for(const x of annotations)viewer.removeShape(x);
-  annotations=[];picked=[];status.textContent='Selections reset.';viewer.render();};
+document.getElementById('reset').onclick=()=>{measurementDefinition=null;document.getElementById('saveMeasure').disabled=true;
+  clearMeasurements();status.textContent='Selections reset.';viewer.render();};
 document.getElementById('export').onclick=()=>{
   if(!model||!visibleAtoms.length){status.textContent='No visible atoms to export.';return;}
   const format=document.getElementById('exportFormat').value;
@@ -1220,7 +1301,7 @@ document.getElementById('export').onclick=()=>{
     status.textContent='Exported '+visibleAtoms.length+' visible atoms.';
   }catch(err){status.textContent='Export failed: '+err.message;}
 };
-mode.addEventListener('change',()=>{picked=[];measurementDefinition=null;document.getElementById('saveMeasure').disabled=true;});
+mode.addEventListener('change',()=>{clearPickShapes();measurementDefinition=null;document.getElementById('saveMeasure').disabled=true;viewer.render();});
 document.getElementById('png').onclick=()=>{
   const link=document.createElement('a');link.href=viewer.pngURI();
   link.download=data.pdb+'_basepair.png';link.click();};
@@ -1458,6 +1539,7 @@ document.getElementById('share').onclick=async()=>{
   const snapshot={...data,batch:[],settings:{color:document.getElementById('color').value,
     bondColor:document.getElementById('bondColor').value,
     style:document.getElementById('style').value,
+    background:document.getElementById('viewerBackground').value,
     hb:document.getElementById('hb').checked,
     labels:document.getElementById('labels').checked,
     context:document.getElementById('context').value,
