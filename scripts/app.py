@@ -10,6 +10,7 @@ import re
 import json
 import numpy as np
 from collections import defaultdict
+from threading import Lock
 import pyarrow.parquet as pq
 from PIL import Image
 import base64
@@ -80,45 +81,38 @@ st.markdown(
         line-height: 1.45 !important;
     }
 
-    /* Compact, left-justified pair of actions with no artificial column spacing. */
-    .st-key-home_actions [data-testid="stHorizontalBlock"] {
-        justify-content: flex-start !important;
-        gap: 8px !important;
+    /* Equal side columns keep the title centered; the guide opens over the page. */
+    .app-title {
+        font-family: Arial, sans-serif;
+        font-size: 36px;
+        color: #2DD4BF;
+        text-align: center;
+        line-height: 1.25;
     }
-    .st-key-home_actions [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
-        flex: 0 0 auto !important;
-        width: auto !important;
-        min-width: 0 !important;
+    .st-key-home_header [data-testid="stMarkdownContainer"]:has(.app-title) {
+        margin-bottom: 0 !important;
     }
-    .st-key-home_actions [data-testid="stButton"] button {
-        width: auto !important;
-        min-height: 2.75rem !important;
-        padding: 0.35rem 0.85rem !important;
+    .st-key-home_guide {
+        align-items: flex-end !important;
     }
-    .st-key-home_actions [data-testid="stExpander"] {
+    .st-key-home_guide [data-testid="stPopover"] {
         width: fit-content !important;
-        min-width: 0 !important;
+        max-width: 100%;
+        margin-left: auto !important;
     }
-    .st-key-home_actions [data-testid="stExpander"] details[open] {
-        width: min(480px, 90vw) !important;
+    .st-key-home_guide [data-testid="stPopover"] button {
+        width: auto !important;
+        min-height: 2.4rem !important;
+        padding: 0.3rem 0.65rem !important;
+        white-space: nowrap;
     }
-    .st-key-home_actions [data-testid="stExpander"] summary {
-        width: max-content !important;
-        min-height: 2.75rem !important;
-        padding: 0.35rem 0.85rem !important;
-        border-radius: 0.5rem !important;
-        border: 1px solid rgba(128, 128, 128, 0.45) !important;
-        align-items: center !important;
+    .st-key-home_guide [data-testid="stPopover"] button,
+    .st-key-home_guide [data-testid="stPopover"] button * {
+        font-size: 18px !important;
+        line-height: 1.25 !important;
+        font-weight: 600 !important;
     }
-    .st-key-home_actions [data-testid="stExpander"] details {
-        border: none !important;
-    }
-
-    /* All three action labels share the same 50%-larger text size and compact design. */
-    .st-key-home_actions [data-testid="stButton"] button,
-    .st-key-home_actions [data-testid="stButton"] button *,
-    .st-key-home_actions [data-testid="stExpander"] summary,
-    .st-key-home_actions [data-testid="stExpander"] summary *,
+    /* Preserve the larger Search action. */
     .st-key-search_button [data-testid="stButton"] button,
     .st-key-search_button [data-testid="stButton"] button * {
         font-size: 24px !important;
@@ -135,14 +129,12 @@ st.markdown(
         background-color: color-mix(in srgb, currentColor 4%, transparent);
         border-radius: 0.75rem;
     }
-    .st-key-home_actions [data-testid="stButton"] button,
-    .st-key-home_actions [data-testid="stExpander"] summary,
+    .st-key-home_guide [data-testid="stPopover"] button,
     .st-key-search_button [data-testid="stButton"] button {
         background-color: color-mix(in srgb, #2DD4BF 8%, transparent) !important;
         border: 1px solid #527F80 !important;
     }
-    .st-key-home_actions [data-testid="stButton"] button:hover,
-    .st-key-home_actions [data-testid="stExpander"] summary:hover,
+    .st-key-home_guide [data-testid="stPopover"] button:hover,
     .st-key-search_button [data-testid="stButton"] button:hover {
         border-color: #2DD4BF !important;
     }
@@ -228,15 +220,13 @@ st.markdown(
             min-width: 0 !important;
             width: 100% !important;
         }
-        .st-key-home_actions [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
-            flex: 0 0 auto !important;
-            width: auto !important;
+        .st-key-home_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child {
+            display: none !important;
         }
-        .st-key-home_actions [data-testid="stExpander"] details[open] {
-            width: min(480px, calc(100vw - 2rem)) !important;
+        .app-title { font-size: 30px; }
+        .st-key-home_guide [data-testid="stPopover"] button {
+            min-height: 2.65rem !important;
         }
-        .st-key-home_actions [data-testid="stButton"] button *,
-        .st-key-home_actions [data-testid="stExpander"] summary *,
         .st-key-search_button [data-testid="stButton"] button * {
             font-size: 19px !important;
         }
@@ -1576,22 +1566,7 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-st.markdown(
-    """
-    <div style="
-        font-family: Arial, sans-serif;
-        font-size: 36px;
-        color: #2DD4BF;
-        text-align: center;
-        margin-top: 12px;
-    ">
-        RNA Base Pair Explorer
-    </div>
-    """,
-    unsafe_allow_html=True
-)
-
-
+TITLE_HTML = '<div class="app-title">RNA Base Pair Explorer</div>'
 
 # Open a shared base-pair view without repeating the original search.
 shared_view = st.query_params.get("bp_view")
@@ -1618,6 +1593,7 @@ if shared_view:
                 raise ValueError("Invalid hydrogen-bond atom pair")
             bond["atoms"] = [str(atom)[:8] for atom in bond["atoms"]]
         shared["bonds"] = bonds
+        st.markdown(TITLE_HTML, unsafe_allow_html=True)
         st.subheader("Shared RNA base-pair visualization")
         st.components.v1.html(molecular_viewer_html(shared), height=900, scrolling=True)
         st.stop()
@@ -1627,8 +1603,6 @@ if shared_view:
 # ==================================================
 # Google Drive data loading
 # ==================================================
-if "data_loaded" not in st.session_state:
-    st.session_state.data_loaded = False
 if "results" not in st.session_state:
     st.session_state.results = None
 if "result_count" not in st.session_state:
@@ -1658,21 +1632,35 @@ def ensure_download(file_id, path):
         gdown.download(id=file_id, output=temp, quiet=True)
         if not Path(temp).exists():
             raise RuntimeError(f"Google Drive download failed: {path}")
-        duckdb.connect().execute("SELECT * FROM read_parquet(?) LIMIT 1", [temp])
+        with duckdb.connect() as db:
+            db.execute("SELECT * FROM read_parquet(?) LIMIT 1", [temp])
         Path(temp).replace(path)
     finally:
         Path(temp).unlink(missing_ok=True)
 
-# Compact side-by-side homepage actions.
-with st.container(key="home_actions"):
-    load_col, guide_col = st.columns([1, 1], gap=None)
-    with load_col:
-        load_database_clicked = st.button("Load database", key="load_database_button")
-    with guide_col:
-        with st.expander("How to use", expanded=False):
+# Serialize initial downloads across concurrent visitors. The prepared Parquet
+# files remain on the server, so subsequent sessions only check their presence.
+@st.cache_resource(show_spinner=False)
+def database_download_lock():
+    return Lock()
+
+
+def prepare_database():
+    with database_download_lock():
+        ensure_download(BP_ID, BP_FILE)
+        ensure_download(META_ID, META_FILE)
+
+
+# Equal outer columns preserve the title's center independently of the guide.
+with st.container(key="home_header"):
+    _, title_col, guide_col = st.columns([1, 3, 1], gap="small", vertical_alignment="center")
+    with title_col:
+        st.markdown(TITLE_HTML, unsafe_allow_html=True)
+    with guide_col, st.container(key="home_guide"):
+        with st.popover("How to use"):
             st.markdown(
                 """
-            **1. Search for base pairs.** Click **Load database** if prompted. Choose a
+            **1. Search for base pairs.** The database loads automatically. Choose a
             nucleotide pair (such as G–U) or **All**. In **Natural language**, describe
             hydrogen bonds or interacting RNA molecules—for example,
             *find base pairs between tRNA and mRNA*. You can also enter hydrogen bonds
@@ -1705,20 +1693,6 @@ with st.container(key="home_actions"):
                 """
             )
 
-if load_database_clicked:
-    try:
-        with st.spinner("Downloading/opening databases..."):
-            ensure_download(BP_ID, BP_FILE)
-            ensure_download(META_ID, META_FILE)
-            st.session_state.data_loaded = True
-    except Exception as exc:
-        st.error(f"Database download error: {exc}")
-
-if not st.session_state.data_loaded:
-    st.info("Click **Load database** to start.")
-    st.stop()
-
-
 # ==================================================
 # STEP 5 — Safe zone
 # ==================================================
@@ -1750,10 +1724,13 @@ def cached_heatmap_png(data, show_counts, palette):
 
 
 try:
-    bp_signature = dataset_signature(BP_FILE)
-    bp_count, pdb_count, bp_options = database_basics(BP_FILE, bp_signature)
+    with st.spinner("Preparing RNA base-pair database… The first visit after a server restart may take longer."):
+        prepare_database()
+        bp_signature = dataset_signature(BP_FILE)
+        bp_count, pdb_count, bp_options = database_basics(BP_FILE, bp_signature)
 except Exception as exc:
-    st.error(f"Unable to query database: {exc}")
+    st.error(f"Unable to prepare database: {exc}")
+    st.button("Retry database loading", key="retry_database_loading")
     st.stop()
 
 st.markdown(
