@@ -85,11 +85,49 @@ st.markdown(
     .app-title {
         font-family: Arial, sans-serif;
         font-size: 36px;
-        color: #2DD4BF;
+        color: #09877f;
+        color: light-dark(#087F78, #2DD4BF);
         text-align: center;
         line-height: 1.25;
     }
     .st-key-home_header [data-testid="stMarkdownContainer"]:has(.app-title) {
+        margin-bottom: 0 !important;
+    }
+    .header-divider {
+        height: 1px;
+        margin: 2px 0 4px;
+        background: color-mix(in srgb, currentColor 19%, transparent);
+    }
+    .database-metrics {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+        margin: 0 0 4px;
+    }
+    .database-stat {
+        min-width: 0;
+        padding: 16px 20px;
+        border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+        border-left: 4px solid #0d9488;
+        border-radius: 12px;
+        background: color-mix(in srgb, #0d9488 8%, transparent);
+    }
+    .database-stat-value {
+        color: #09877f;
+        color: light-dark(#087F78, #2DD4BF);
+        font-size: clamp(25px, 3.2vw, 36px);
+        line-height: 1.2;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+    }
+    .database-stat-label {
+        font-size: 18px;
+        line-height: 1.35;
+        font-weight: 500;
+        margin-top: 5px;
+    }
+    [data-testid="stMarkdownContainer"]:has(.header-divider),
+    [data-testid="stMarkdownContainer"]:has(.database-metrics) {
         margin-bottom: 0 !important;
     }
     .st-key-home_guide {
@@ -124,21 +162,34 @@ st.markdown(
         min-height: 2.75rem !important;
         padding: 0.35rem 0.85rem !important;
     }
-    /* A gently tinted search panel and compact action buttons. */
-    .st-key-search_criteria_panel {
-        background-color: color-mix(in srgb, currentColor 4%, transparent);
+    /* Consistent panel rhythm, surfaces and compact action buttons. */
+    .st-key-overview_method_panel,
+    .st-key-overview_geometry_panel {
+        background-color: color-mix(in srgb, currentColor 2.5%, transparent);
         border-radius: 0.75rem;
+        min-width: 0;
+    }
+    .st-key-search_criteria_panel {
+        background-color: color-mix(in srgb, #0d9488 7%, transparent);
+        border-radius: 0.75rem;
+        gap: 1rem !important;
+    }
+    .st-key-search_criteria_panel h3 {
+        margin-bottom: 0.15rem;
     }
     .st-key-home_guide [data-testid="stPopover"] button,
     .st-key-search_button [data-testid="stButton"] button {
         background-color: color-mix(in srgb, #2DD4BF 8%, transparent) !important;
-        border: 1px solid #527F80 !important;
+        border: 1px solid light-dark(#83B6B4, #527F80) !important;
     }
     .st-key-home_guide [data-testid="stPopover"] button:hover,
     .st-key-search_button [data-testid="stButton"] button:hover {
-        border-color: #2DD4BF !important;
+        border-color: light-dark(#087F78, #2DD4BF) !important;
     }
     /* Overview-only typography; leave the two chart headings unchanged. */
+    .st-key-database_overview [data-testid="stExpander"] summary {
+        background-color: color-mix(in srgb, currentColor 5%, transparent) !important;
+    }
     .st-key-database_overview [data-testid="stExpander"] summary [data-testid="stMarkdownContainer"] p,
     .st-key-database_overview [data-testid="stExpander"] summary p {
         font-size: 1.75rem !important;
@@ -163,7 +214,7 @@ st.markdown(
         font-size: 18px !important;
     }
     .st-key-database_overview [data-testid="stCaptionContainer"] a {
-        color: #5eead4 !important;
+        color: light-dark(#08756D, #5EEAD4) !important;
     }
     .st-key-overview_summary [data-testid="stCaptionContainer"],
     .st-key-overview_summary [data-testid="stCaptionContainer"] * {
@@ -190,6 +241,10 @@ st.markdown(
     .st-key-overview_method_scroll [data-testid="stVegaLiteChart"] {
         min-width: 590px;
     }
+    /* Keep bar-count labels readable when the native theme changes immediately. */
+    .st-key-overview_method_scroll svg .mark-text text {
+        fill: currentColor !important;
+    }
     .st-key-database_overview [data-testid="stElementToolbar"] {
         opacity: 1 !important;
         visibility: visible !important;
@@ -201,12 +256,12 @@ st.markdown(
         .overview-scroll-hint {
             display: block;
             font-size: 16px;
-            color: #cbd5e1;
+            color: currentColor;
         }
     }
     /* Let only wide scientific charts/tables scroll, not the whole page. */
     @media (max-width: 700px) {
-        .overview-method-hint { display: block; font-size: 16px; color: #cbd5e1; }
+        .overview-method-hint { display: block; font-size: 16px; color: currentColor; }
         [data-testid="stMainBlockContainer"] {
             padding-left: 0.75rem !important;
             padding-right: 0.75rem !important;
@@ -224,6 +279,10 @@ st.markdown(
             display: none !important;
         }
         .app-title { font-size: 30px; }
+        .database-metrics { gap: 9px; }
+        .database-stat { padding: 12px 10px; }
+        .database-stat-value { font-size: clamp(21px, 6vw, 30px); }
+        .database-stat-label { font-size: 15px; }
         .st-key-home_guide [data-testid="stPopover"] button {
             min-height: 2.65rem !important;
         }
@@ -801,24 +860,47 @@ def molecular_viewer_html(payload):
 <script src="https://3Dmol.org/build/3Dmol-min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
-body{font:15px system-ui,Arial;margin:0;color:#f8fafc;background:#171717}
-.toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 5px;color:#fff;font-size:15px}
-button,select,input{font:inherit;color:#182230;border:1px solid #c8d0da;border-radius:5px;padding:7px;background:white}
-button{cursor:pointer}button.active{background:#e4efff;border-color:#4383ce}
-#viewer{height:510px;position:relative;border:1px solid #d8dce2;border-radius:8px}
-#status{padding:7px 3px;min-height:18px;color:#e2e8f0}
-label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
+:root{
+  color-scheme:light dark;
+  --page:light-dark(#F8FAFC,#101923);
+  --surface:light-dark(#FFFFFF,#1C2B3A);
+  --control:light-dark(#EDF3F5,#223141);
+  --text:light-dark(#172B3B,#F1F5F9);
+  --muted:light-dark(#475569,#CBD5E1);
+  --border:light-dark(#C8D6DE,#405363);
+  --teal:light-dark(#087F78,#2DD4BF);
+  --purple:light-dark(#7E22CE,#D8A3FB);
+  --blue:light-dark(#1D4ED8,#93C5FD);
+}
+body{font:15px system-ui,Arial;margin:0;color:var(--text);background:var(--page)}
+.toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:10px 5px;color:var(--text);font-size:15px}
+button,select,input{font:inherit;color:var(--text);border:1px solid var(--border);border-radius:7px;padding:8px;background:var(--control)}
+button{cursor:pointer;font-weight:550}
+button:hover:not(:disabled),select:hover{border-color:var(--teal)}
+button:disabled{opacity:.48;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+button.active{background:color-mix(in srgb,var(--teal) 14%,var(--control));border-color:var(--teal)}
+#viewer{height:510px;position:relative;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+#status{padding:10px 12px;margin:8px 0 12px;min-height:18px;color:var(--muted);background:var(--surface);border:1px solid var(--border);border-radius:8px;overflow-wrap:anywhere}
+label{display:inline-flex;gap:6px;align-items:center;color:var(--text);font-weight:500}
+input[type=checkbox]{accent-color:var(--teal)}
+input[type=color]{padding:2px;min-height:31px}
 #labelMenu{position:relative;display:inline-block}
-#labelMenu summary{cursor:pointer;background:#fff;color:#182230;border-radius:5px;padding:8px;list-style:none}
+#labelMenu summary{cursor:pointer;background:var(--control);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:8px;list-style:none}
 #labelMenu summary::-webkit-details-marker{display:none}
-#labelChoices{position:absolute;z-index:30;top:100%;left:0;min-width:175px;padding:10px;background:#282828;border:1px solid #667085;border-radius:7px;box-shadow:0 8px 20px #0007}
+#labelChoices{position:absolute;z-index:30;top:100%;left:0;min-width:175px;padding:10px;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 20px #0003}
 #labelChoices label{display:flex;white-space:nowrap;margin:7px 0;font-size:14px}
-#labelChoices input{accent-color:#4e9fff}
-.control-group{border:1px solid #3d4654;border-radius:9px;margin:9px 0;padding:9px 12px;background:#20242b}
-.group-heading{font-size:17px;font-weight:700;color:#f8fafc;padding:3px 2px 5px}
-.group-heading span{font-size:13px;font-weight:400;color:#cbd5e1;margin-left:8px}
+.control-group{--accent:var(--teal);border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:11px;margin:0 0 12px;padding:12px 14px;background:var(--surface)}
+.measure-controls,#measurementPanel{--accent:var(--purple)}
+#batchPanel{--accent:var(--blue)}
+.group-heading{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;font-size:18px;font-weight:700;color:var(--accent);padding:0 2px 8px;border-bottom:1px solid var(--border);margin-bottom:7px}
+.group-heading span{font-size:13px;font-weight:400;color:var(--muted)}
 .control-group .toolbar{padding:6px 2px;gap:10px}
-#measurementPanel{margin-top:10px}
+#measurementList{padding:6px;color:var(--text);font-size:15px}
+#batchProgress{color:var(--muted);font-size:13px}
+#batchCount{color:inherit;font-weight:600}
+#saveMeasure,#batchClips,#batchMeasure,#export{border-color:var(--accent)}
+#measurementList>div{flex-wrap:wrap}
 *{box-sizing:border-box}
 @media(max-width:700px){
   .control-group{padding:8px}
@@ -828,14 +910,33 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
   #labelChoices{max-width:calc(100vw - 28px)}
   #viewer{height: min(510px, max(300px, 66vh))}
   #measurementList,#batchChart{overflow-x:auto;overflow-wrap:anywhere}
-  .group-heading span{display:inline-block;margin-left:0}
+  .group-heading span{display:inline-block}
 }
 @media(max-width:480px){
   .toolbar label{flex-wrap:wrap}
 }
 
-</style></head><body>
-<div class="control-group">
+</style>
+<script>
+// The HTML viewer is an iframe, not a native Streamlit widget. Follow the
+// hosting app's chosen color scheme without rebuilding its molecular model,
+// clearing measurements, or changing the independent canvas-background control.
+try {
+  const hostFrame = window.frameElement;
+  const hostApp = hostFrame && hostFrame.closest('[data-testid="stApp"]');
+  if (hostApp) {
+    const followTheme = () => {
+      const scheme = window.parent.getComputedStyle(hostApp).colorScheme;
+      if (scheme === 'light' || scheme === 'dark') document.documentElement.style.colorScheme = scheme;
+    };
+    followTheme();
+    new MutationObserver(followTheme).observe(hostApp, {attributes:true, attributeFilter:['class','style']});
+  }
+} catch (_) {
+  // Sandboxed external embeds fall back to the browser's color preference.
+}
+</script></head><body>
+<div class="control-group visualization-controls">
   <div class="group-heading">1. Visualization <span>Choose what to display</span></div>
   <div class="toolbar"><button id="resetViewer" type="button" title="Restore default display, colors, labels, clipping and camera view. Search results and saved measurements stay unchanged.">Reset Viewer</button></div>
   <div class="toolbar">
@@ -859,7 +960,7 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
     <label>Background <select id="viewerBackground" title="Switch the molecular viewer background between white and black."><option value="white">White</option><option value="black">Black</option></select></label>
   </div>
 </div>
-<div class="control-group">
+<div class="control-group measure-controls">
   <div class="group-heading">2. Measurements <span>Click atoms in the viewer to measure</span></div>
   <div class="toolbar">
     <label>Pick <select id="mode" title="Select an atom or choose 2, 3, or 4 atoms to measure a distance, angle, or dihedral."><option value="select">Select atom</option>
@@ -873,7 +974,7 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
 <div id="viewer"></div><div id="status">Loading molecular structure…</div>
 <div class="control-group" id="measurementPanel">
   <div class="group-heading">Saved measurements <span>Rename or remove measurements before batch analysis</span></div>
-  <div id="measurementList" style="padding:6px;color:#fff;font-size:15px">No measurements saved.</div>
+  <div id="measurementList">No measurements saved.</div>
 </div>
 <div class="control-group" id="batchPanel">
   <div class="group-heading">3. Export &amp; batch analysis <span><span id="batchCount">0</span> displayed matches</span></div>
@@ -894,7 +995,7 @@ label{display:inline-flex;gap:6px;align-items:center;color:#fff;font-weight:500}
     <button id="exportMeasures">Export measurement list</button>
     <label>Import measurement list <input type="file" id="importMeasures" accept=".json,application/json" style="max-width:200px"></label>
   </div>
-  <div id="batchProgress" role="status" style="color:#e2e8f0;font-size:13px"></div>
+  <div id="batchProgress" role="status"></div>
   <div id="batchChart" style="font-size:13px"></div>
 </div>
 <script>
@@ -1594,6 +1695,7 @@ if shared_view:
             bond["atoms"] = [str(atom)[:8] for atom in bond["atoms"]]
         shared["bonds"] = bonds
         st.markdown(TITLE_HTML, unsafe_allow_html=True)
+        st.markdown('<div class="header-divider" aria-hidden="true"></div>', unsafe_allow_html=True)
         st.subheader("Shared RNA base-pair visualization")
         st.components.v1.html(molecular_viewer_html(shared), height=900, scrolling=True)
         st.stop()
@@ -1688,10 +1790,14 @@ with st.container(key="home_header"):
             or download the batch measurements as CSV. You can also export a measurement
             list as JSON to reuse later.
         
+            **Appearance.** Use the upper-right app menu (⋮) to choose Light, Dark, or System.
+
             *Tip: Batch operations use the displayed matches and can take longer for
             large structures. Start with a small result set when trying them out.*
                 """
             )
+
+st.markdown('<div class="header-divider" aria-hidden="true"></div>', unsafe_allow_html=True)
 
 # ==================================================
 # STEP 5 — Safe zone
@@ -1735,19 +1841,15 @@ except Exception as exc:
 
 st.markdown(
     f"""
-    <div style="
-        background-color: #173838;
-        border-left: 6px solid #2DD4BF;
-        padding: 14px 18px;
-        border-radius: 6px;
-        font-family: Arial, sans-serif;
-        font-size: 22px;
-        color: #C7F7EF;
-        margin-top: 10px;
-        margin-bottom: 10px;
-    ">
-        <b>Database loaded:</b> {pdb_count:,} unique structures
-        ({bp_count:,} base pairs)
+    <div class="database-metrics" aria-label="Database summary">
+        <div class="database-stat">
+            <div class="database-stat-value">{bp_count:,}</div>
+            <div class="database-stat-label">Base-pair observations</div>
+        </div>
+        <div class="database-stat">
+            <div class="database-stat-value">{pdb_count:,}</div>
+            <div class="database-stat-label">Unique structures</div>
+        </div>
     </div>
     """,
     unsafe_allow_html=True
@@ -1760,70 +1862,72 @@ with st.container(key="database_overview"), st.expander("Database overview", exp
         with st.spinner("Summarizing database..."):
             methods, heatmap = cached_overview(BP_FILE, META_FILE, bp_signature,
                                                dataset_signature(META_FILE))
-        st.markdown("#### Experimental method distribution")
-        label_color = "#26384a" if getattr(getattr(st.context, "theme", None), "type", None) == "light" else "#F1F5F9"
-        st.markdown('<div class="overview-method-hint">Swipe or scroll horizontally to see the full chart.</div>', unsafe_allow_html=True)
-        with st.container(key="overview_method_scroll"):
-            st.altair_chart(method_chart(methods, label_color), width="stretch", height=340)
-        st.caption("Each unique PDB structure is counted once. EM includes entries reported "
-                   "as electron microscopy; structures with different recorded methods are grouped as Multiple methods.")
+        with st.container(border=True, key="overview_method_panel"):
+            st.markdown("#### Experimental method distribution")
+            label_color = "#26384a" if getattr(getattr(st.context, "theme", None), "type", None) == "light" else "#F1F5F9"
+            st.markdown('<div class="overview-method-hint">Swipe or scroll horizontally to see the full chart.</div>', unsafe_allow_html=True)
+            with st.container(key="overview_method_scroll"):
+                st.altair_chart(method_chart(methods, label_color), width="stretch", height=340)
+            st.caption("Each unique PDB structure is counted once. EM includes entries reported "
+                       "as electron microscopy; structures with different recorded methods are grouped as Multiple methods.")
 
-        st.markdown("#### Base-pair distribution by Leontis–Westhof family")
-        st.caption("Click or tap a cell to search its ordered nucleotide combination and LW family. "
-                   "Hover over a cell or turn on cell counts to see exact numbers. "
-                   "This starts a new search, independent of the form below.")
-        st.caption(f"Geometry classification: [Leontis & Westhof (2001), original paper]({LW_REFERENCE}).")
-        view_col, theme_col = st.columns(2)
-        with view_col:
-            overview_view = st.radio("Display", ["Heatmap", "Table"], horizontal=True,
-                                     key="overview_view")
-        with theme_col:
-            palette = st.selectbox("Heatmap color theme", list(PALETTES),
-                                   index=list(PALETTES).index(DEFAULT_PALETTE),
-                                   key="overview_palette")
-        show_counts = st.toggle("Show heatmap cell counts", value=False, key="overview_show_counts")
-        matrix = heatmap_table(heatmap)
-        png_col, csv_col = st.columns(2)
-        with png_col:
-            try:
-                st.download_button("Download heatmap (PNG)",
-                                   data=cached_heatmap_png(heatmap, show_counts, palette),
-                                   file_name="rna_base_pair_heatmap.png", mime="image/png",
-                                   key="overview_png", on_click="ignore")
-            except Exception as exc:
-                # Image export should not prevent database searches.
-                st.caption(f"PNG export unavailable: {exc}")
-        with csv_col:
-            st.download_button("Download table (CSV)", data=matrix.to_csv(),
-                               file_name="rna_base_pair_distribution.csv", mime="text/csv",
-                               key="overview_csv", on_click="ignore")
-        st.markdown('<div class="overview-scroll-hint">Swipe or scroll horizontally to see all 16 base-pair columns.</div>',
-                    unsafe_allow_html=True)
-        if overview_view == "Heatmap":
-            with st.container(key="overview_heatmap_scroll"):
-                event = st.altair_chart(
-                    heatmap_chart(heatmap, show_counts, palette), width="stretch", height=560,
-                    key=f"database_heatmap_{st.session_state.overview_epoch}_{int(show_counts)}_{palette}",
-                    on_select="rerun", selection_mode="heatmap_cell",
-                )
-            overview_cell = selected_cell(event)
-        else:
-            st.dataframe(matrix.reset_index(), width="stretch", height=505,
-                         hide_index=True, key="overview_count_table",
-                         column_config={"Leontis–Westhof family": st.column_config.TextColumn(
-                             "Leontis–Westhof family", pinned=True)})
-            st.caption("Switch to Heatmap to select a base-pair family for searching.")
-        applied = st.session_state.get("query_criteria") or {}
-        if applied.get("overview_pair") and applied.get("overview_lw"):
-            with st.container(key="overview_selection_message"):
-                st.info(f"Selected {applied['overview_pair']} / {applied['overview_lw']}. "
-                        "Matching results are displayed below Search criteria.")
-        covered = int(heatmap["observations"].sum())
-        with st.container(key="overview_summary"):
-            st.caption(f"{covered:,} observations of ordered A/C/G/U pairs are included. "
-                       f"{bp_count - covered:,} observations involving other residue identities are outside this grid. "
-                       "Reversed mixed-edge symbols (e.g., cHW and cWH) share a family; "
-                       "LW values outside the 12 families are Unidentified.")
+        with st.container(border=True, key="overview_geometry_panel"):
+            st.markdown("#### Base-pair distribution by Leontis–Westhof family")
+            st.caption("Click or tap a cell to search its ordered nucleotide combination and LW family. "
+                       "Hover over a cell or turn on cell counts to see exact numbers. "
+                       "This starts a new search, independent of the form below.")
+            st.caption(f"Geometry classification: [Leontis & Westhof (2001), original paper]({LW_REFERENCE}).")
+            view_col, theme_col = st.columns(2)
+            with view_col:
+                overview_view = st.radio("Display", ["Heatmap", "Table"], horizontal=True,
+                                         key="overview_view")
+            with theme_col:
+                palette = st.selectbox("Heatmap color theme", list(PALETTES),
+                                       index=list(PALETTES).index(DEFAULT_PALETTE),
+                                       key="overview_palette")
+            show_counts = st.toggle("Show heatmap cell counts", value=False, key="overview_show_counts")
+            matrix = heatmap_table(heatmap)
+            png_col, csv_col = st.columns(2)
+            with png_col:
+                try:
+                    st.download_button("Download heatmap (PNG)",
+                                       data=cached_heatmap_png(heatmap, show_counts, palette),
+                                       file_name="rna_base_pair_heatmap.png", mime="image/png",
+                                       key="overview_png", on_click="ignore")
+                except Exception as exc:
+                    # Image export should not prevent database searches.
+                    st.caption(f"PNG export unavailable: {exc}")
+            with csv_col:
+                st.download_button("Download table (CSV)", data=matrix.to_csv(),
+                                   file_name="rna_base_pair_distribution.csv", mime="text/csv",
+                                   key="overview_csv", on_click="ignore")
+            st.markdown('<div class="overview-scroll-hint">Swipe or scroll horizontally to see all 16 base-pair columns.</div>',
+                        unsafe_allow_html=True)
+            if overview_view == "Heatmap":
+                with st.container(key="overview_heatmap_scroll"):
+                    event = st.altair_chart(
+                        heatmap_chart(heatmap, show_counts, palette), width="stretch", height=560,
+                        key=f"database_heatmap_{st.session_state.overview_epoch}_{int(show_counts)}_{palette}",
+                        on_select="rerun", selection_mode="heatmap_cell",
+                    )
+                overview_cell = selected_cell(event)
+            else:
+                st.dataframe(matrix.reset_index(), width="stretch", height=505,
+                             hide_index=True, key="overview_count_table",
+                             column_config={"Leontis–Westhof family": st.column_config.TextColumn(
+                                 "Leontis–Westhof family", pinned=True)})
+                st.caption("Switch to Heatmap to select a base-pair family for searching.")
+            applied = st.session_state.get("query_criteria") or {}
+            if applied.get("overview_pair") and applied.get("overview_lw"):
+                with st.container(key="overview_selection_message"):
+                    st.info(f"Selected {applied['overview_pair']} / {applied['overview_lw']}. "
+                            "Matching results are displayed below Search criteria.")
+            covered = int(heatmap["observations"].sum())
+            with st.container(key="overview_summary"):
+                st.caption(f"{covered:,} observations of ordered A/C/G/U pairs are included. "
+                           f"{bp_count - covered:,} observations involving other residue identities are outside this grid. "
+                           "Reversed mixed-edge symbols (e.g., cHW and cWH) share a family; "
+                           "LW values outside the 12 families are Unidentified.")
     except Exception as exc:
         st.warning(f"Database overview unavailable: {exc}")
 
@@ -2081,6 +2185,23 @@ else:
 # ==================================================
 # Results
 # ==================================================
+def style_result_rows(frame, selected_rows=()):
+    """Use translucent colors so table banding works in both native themes."""
+    style = frame.style
+    alternating = frame.index[1::2]
+    if len(alternating):
+        style = style.set_properties(
+            subset=pd.IndexSlice[alternating, :],
+            **{"background-color": "rgba(100, 116, 139, 0.10)"})
+    selected = [row for row in selected_rows if isinstance(row, (int, np.integer))
+                and 0 <= row < len(frame)]
+    if selected:
+        style = style.set_properties(
+            subset=pd.IndexSlice[selected, :],
+            **{"background-color": "rgba(13, 148, 136, 0.24)"})
+    return style
+
+
 results = st.session_state.results
 
 if results is not None:
@@ -2092,13 +2213,16 @@ if results is not None:
         # Select a base-pair instance directly from the search results table.
         # PDB_ID is displayed first to make the row easy to select.
         display_columns = ["PDB_ID"] + [c for c in results.columns if c != "PDB_ID"]
+        table_key = f"bp_results_table_{st.session_state.filter_serial}_{hash(str(active_filters))}"
+        prior_selection = st.session_state.get(table_key, {}).get("selection", {}).get("rows", [])
+        display_frame = results[display_columns].reset_index(drop=True)
         table_event = st.dataframe(
-            results[display_columns].reset_index(drop=True),
-            use_container_width=True,
+            style_result_rows(display_frame, prior_selection),
+            width="stretch",
             hide_index=True,
             on_select="rerun",
             selection_mode="single-row",
-            key=f"bp_results_table_{st.session_state.filter_serial}_{hash(str(active_filters))}",
+            key=table_key,
         )
 
         try:
@@ -2106,10 +2230,13 @@ if results is not None:
         except Exception as exc:
             st.warning(f"Distance distribution unavailable: {exc}")
 
-        selected_rows = table_event.selection.rows
+        selected_rows = [row for row in table_event.selection.rows if 0 <= row < len(results)]
         if selected_rows:
             row = results.iloc[selected_rows[0]]
             st.subheader("Interactive 3D base-pair view")
+            st.caption(f"Selected base pair: {row['base_pair']} · PDB {row['PDB_ID']} · "
+                       f"{row['chain_ID_res1']}:{row['res_index_res1']} / "
+                       f"{row['chain_ID_res2']}:{row['res_index_res2']}")
             render_basepair_3d(
                 pdb_id=row["PDB_ID"],
                 chain1=row["chain_ID_res1"],
