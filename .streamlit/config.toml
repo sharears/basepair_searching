@@ -1,8 +1,23 @@
-# Default palette for RNA Base Pair Explorer.
-# Removing this file restores Streamlit's original automatic theme.
+# RNA Base Pair Explorer — switchable palettes in the app's Theme menu.
 [theme]
 base = "dark"
+
+[theme.dark]
 primaryColor = "#2DD4BF"
 backgroundColor = "#101923"
 secondaryBackgroundColor = "#223141"
 textColor = "#F1F5F9"
+borderColor = "#405363"
+dataframeBorderColor = "#344453"
+dataframeHeaderBackgroundColor = "#223141"
+linkColor = "#5EEAD4"
+
+[theme.light]
+primaryColor = "#087F78"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#E9F0F4"
+textColor = "#172B3B"
+borderColor = "#C8D6DE"
+dataframeBorderColor = "#D7E1E7"
+dataframeHeaderBackgroundColor = "#E2EDF1"
+linkColor = "#08756D"
